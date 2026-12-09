@@ -11,7 +11,7 @@ import api from "../services/api";
 
 export default function Customers() {
   const dispatch = useDispatch();
-  const { list, loading, error } = useSelector((state) => state.customers);
+  const { list, total, loading, error } = useSelector((state) => state.customers);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editCustomer, setEditCustomer] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
@@ -19,8 +19,8 @@ export default function Customers() {
   const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
-    dispatch(fetchCustomerList({ page: currentPage, pageSize }));
-  }, [dispatch, currentPage, pageSize]);
+    dispatch(fetchCustomerList({ page: currentPage, pageSize, search: searchTerm }));
+  }, [dispatch, currentPage, pageSize, searchTerm]);
 
   const handlePageChange = (page) => {
     setCurrentPage(page);
@@ -28,6 +28,11 @@ export default function Customers() {
 
   const handlePageSizeChange = (size) => {
     setPageSize(size);
+    setCurrentPage(1);
+  };
+
+  const handleSearchChange = (value) => {
+    setSearchTerm(value);
     setCurrentPage(1);
   };
 
@@ -48,7 +53,7 @@ export default function Customers() {
 
   const handleFormSuccess = () => {
     // Refresh the customer list to show the new/updated customer
-    dispatch(fetchCustomerList({ page: currentPage, pageSize }));
+    dispatch(fetchCustomerList({ page: currentPage, pageSize, search: searchTerm }));
   };
 
   const handleExportExcel = async () => {
@@ -81,24 +86,19 @@ export default function Customers() {
       try {
         await dispatch(deleteCustomer(id)).unwrap();
         // Refresh the customer list after deletion
-        dispatch(fetchCustomerList({ page: currentPage, pageSize }));
+        dispatch(fetchCustomerList({ page: currentPage, pageSize, search: searchTerm }));
       } catch (error) {
         console.error('Error deleting customer:', error);
+        alert(error?.message || 'Failed to delete customer.');
       }
     }
   };
 
-  const filteredCustomers = list?.filter(customer =>
-    customer.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    customer.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    customer.phone?.includes(searchTerm) ||
-    customer.taxPin?.toLowerCase().includes(searchTerm.toLowerCase())
-  ) || [];
-
-  const totalPages = Math.ceil((filteredCustomers.length || 0) / pageSize);
+  const currentCustomers = list || [];
+  const totalCount = total || currentCustomers.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const startIndex = (currentPage - 1) * pageSize;
-  const endIndex = startIndex + pageSize;
-  const currentCustomers = filteredCustomers.slice(startIndex, endIndex);
+  const endIndex = Math.min(startIndex + pageSize, totalCount);
 
   return (
     <div className="p-6 space-y-6">
@@ -119,7 +119,7 @@ export default function Customers() {
             <User className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{list?.length || 0}</div>
+            <div className="text-2xl font-bold">{totalCount}</div>
             <p className="text-xs text-muted-foreground">All customers</p>
           </CardContent>
         </Card>
@@ -171,7 +171,7 @@ export default function Customers() {
                 type="text"
                 placeholder="Search by name, email, phone, or Tax PIN..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => handleSearchChange(e.target.value)}
                 className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
             </div>
@@ -257,7 +257,7 @@ export default function Customers() {
           {totalPages > 1 && (
             <div className="flex justify-between items-center mt-6">
               <div className="text-sm text-gray-600">
-                Showing {startIndex + 1} to {Math.min(endIndex, filteredCustomers.length)} of {filteredCustomers.length} customers
+                Showing {startIndex + 1} to {endIndex} of {totalCount} customers
               </div>
               <div className="flex space-x-2">
                 <Button

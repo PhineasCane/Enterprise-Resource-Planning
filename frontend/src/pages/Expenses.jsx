@@ -23,6 +23,8 @@ export default function Expenses() {
   );
 
   const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [showFilter, setShowFilter] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editExpense, setEditExpense] = useState(null);
 
@@ -58,6 +60,20 @@ export default function Expenses() {
     dispatch(fetchExpenseList({ page, pageSize, search }));
     handleCloseForm();
   };
+
+  const handleDeleteExpense = async (id) => {
+    if (!window.confirm("Are you sure you want to delete this expense?")) return;
+    try {
+      await dispatch(deleteExpense(id)).unwrap();
+      dispatch(fetchExpenseList({ page, pageSize, search }));
+    } catch (error) {
+      alert(error?.message || "Failed to delete expense.");
+    }
+  };
+
+  const displayedExpenses = (list || []).filter((e) =>
+    categoryFilter === "all" ? true : e.category === categoryFilter
+  );
 
   const formatCurrency = (amount) => {
     return new Intl.NumberFormat('en-US', {
@@ -115,7 +131,7 @@ export default function Expenses() {
           </CardHeader>
           <CardContent>
             <div className="text-lg font-bold">{formatCurrency(totalExpenses)}</div>
-            <p className="text-xs text-muted-foreground">All time</p>
+            <p className="text-xs text-muted-foreground">Current page</p>
           </CardContent>
         </Card>
         <Card>
@@ -125,7 +141,7 @@ export default function Expenses() {
           </CardHeader>
           <CardContent>
             <div className="text-lg font-bold">{formatCurrency(thisMonthExpenses)}</div>
-            <p className="text-xs text-muted-foreground">Current month</p>
+            <p className="text-xs text-muted-foreground">Current page (this month)</p>
           </CardContent>
         </Card>
         <Card>
@@ -135,7 +151,7 @@ export default function Expenses() {
           </CardHeader>
           <CardContent>
             <div className="text-lg font-bold">{formatCurrency(averageExpense)}</div>
-            <p className="text-xs text-muted-foreground">Per transaction</p>
+            <p className="text-xs text-muted-foreground">Current page average</p>
           </CardContent>
         </Card>
         <Card>
@@ -144,7 +160,7 @@ export default function Expenses() {
             <Receipt className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{list?.length || 0}</div>
+            <div className="text-2xl font-bold">{total || list?.length || 0}</div>
             <p className="text-xs text-muted-foreground">All expenses</p>
           </CardContent>
         </Card>
@@ -164,9 +180,28 @@ export default function Expenses() {
                 className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
         </div>
-            <Button variant="outline" className="border-gray-300">
+            <Button
+              variant={showFilter ? "default" : "outline"}
+              className={showFilter ? "" : "border-gray-300"}
+              onClick={() => setShowFilter((prev) => !prev)}
+            >
               Filter
-        </Button>
+            </Button>
+            {showFilter && (
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white"
+              >
+                <option value="all">All Categories</option>
+                <option value="Office Supplies">Office Supplies</option>
+                <option value="Travel">Travel</option>
+                <option value="Marketing">Marketing</option>
+                <option value="Utilities">Utilities</option>
+                <option value="Equipment">Equipment</option>
+                <option value="Other">Other</option>
+              </select>
+            )}
       </div>
         </CardContent>
       </Card>
@@ -176,7 +211,7 @@ export default function Expenses() {
         <CardHeader>
           <CardTitle>Expense List</CardTitle>
           <CardDescription>
-            {loading ? 'Loading...' : `${list?.length || 0} expenses found`}
+            {loading ? 'Loading...' : `${displayedExpenses.length} expenses shown`}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -203,14 +238,14 @@ export default function Expenses() {
                       </div>
                     </td>
                   </tr>
-                ) : list?.length === 0 ? (
+                ) : displayedExpenses.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="text-center py-8 text-gray-500">
                       No expenses found
                     </td>
                   </tr>
                 ) : (
-                  list?.map((expense) => (
+                  displayedExpenses.map((expense) => (
                     <tr key={expense.id} className="border-b border-gray-100 hover:bg-gray-50">
                       <td className="py-3 px-4 text-sm text-gray-900">#{expense.id}</td>
                       <td className="py-3 px-4">
@@ -242,7 +277,7 @@ export default function Expenses() {
                       <Button
                         size="sm"
                         variant="destructive"
-                            onClick={() => dispatch(deleteExpense(expense.id))}
+                            onClick={() => handleDeleteExpense(expense.id)}
                             className="h-8 px-3"
                       >
                             <Trash2 className="h-3 w-3 mr-1" />

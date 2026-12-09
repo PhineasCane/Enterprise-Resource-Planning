@@ -200,7 +200,7 @@ export default function Reports() {
               </div>
               <div className="text-center p-4 bg-red-50 rounded-lg">
                 <div className="text-2xl font-bold text-red-600">
-                  {chartData.outstanding?.length || 0}
+                  {chartData.invoiceStatus.overdue ?? 0}
                 </div>
                 <div className="text-sm text-red-600">Overdue</div>
               </div>

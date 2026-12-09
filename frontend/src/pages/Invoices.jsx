@@ -30,7 +30,10 @@ export default function Invoices() {
   );
 
   const [dropdownOpen, setDropdownOpen] = useState(null);
+  const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0 });
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [showFilter, setShowFilter] = useState(false);
   const buttonRefs = useRef({});
 
   useEffect(() => {
@@ -169,6 +172,13 @@ export default function Invoices() {
     if (dropdownOpen === invoiceId) {
       setDropdownOpen(null);
     } else {
+      const rect = buttonRefs.current[invoiceId]?.getBoundingClientRect();
+      if (rect) {
+        setDropdownPos({
+          top: rect.top + rect.height / 2 - 100,
+          left: rect.left - 200,
+        });
+      }
       setDropdownOpen(invoiceId);
     }
   };
@@ -243,10 +253,14 @@ export default function Invoices() {
       }, 0);
       
       return total;
-    } catch (error) {
+    } catch {
       return 0;
     }
   };
+
+  const displayedInvoices = (list || []).filter((inv) =>
+    statusFilter === "all" ? true : inv.status?.toLowerCase() === statusFilter
+  );
 
   return (
     <div className="p-6 space-y-6">
@@ -283,7 +297,7 @@ export default function Invoices() {
             <div className="text-lg font-bold">
               {formatCurrency(calculateTotalRevenue())}
             </div>
-            <p className="text-xs text-muted-foreground">All time</p>
+            <p className="text-xs text-muted-foreground">Current page</p>
           </CardContent>
         </Card>
         <Card>
@@ -295,7 +309,7 @@ export default function Invoices() {
             <div className="text-2xl font-bold">
               {calculateUnpaidInvoices()}
             </div>
-            <p className="text-xs text-muted-foreground">Pending payment</p>
+            <p className="text-xs text-muted-foreground">On current page</p>
           </CardContent>
         </Card>
         <Card>
@@ -307,7 +321,7 @@ export default function Invoices() {
             <div className="text-2xl font-bold">
               {calculateOverdueInvoices()}
             </div>
-            <p className="text-xs text-muted-foreground">Past due date</p>
+            <p className="text-xs text-muted-foreground">On current page</p>
           </CardContent>
         </Card>
       </div>
@@ -337,9 +351,28 @@ export default function Invoices() {
               Export Excel
             </Button>
             
-            <Button variant="outline" className="border-gray-300">
+            <Button
+              variant={showFilter ? "default" : "outline"}
+              className={showFilter ? "" : "border-gray-300"}
+              onClick={() => setShowFilter((prev) => !prev)}
+            >
               Filter
             </Button>
+            {showFilter && (
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white"
+              >
+                <option value="all">All Statuses</option>
+                <option value="draft">Draft</option>
+                <option value="pending">Pending</option>
+                <option value="sent">Sent</option>
+                <option value="paid">Paid</option>
+                <option value="overdue">Overdue</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -349,7 +382,7 @@ export default function Invoices() {
         <CardHeader>
           <CardTitle>Invoice List</CardTitle>
           <CardDescription>
-            {loading ? 'Loading...' : `${list?.length || 0} invoices found`}
+            {loading ? 'Loading...' : `${displayedInvoices.length} invoices shown`}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -367,9 +400,9 @@ export default function Invoices() {
                 </tr>
               </thead>
               <tbody>
-                {list?.map((invoice) => (
+                {displayedInvoices.map((invoice) => (
                   <tr key={invoice.id} className="border-b border-gray-100 hover:bg-gray-50">
-                    <td className="py-3 px-4 font-medium text-gray-900">#{invoice.id}</td>
+                    <td className="py-3 px-4 font-medium text-gray-900">{invoice.number || `#${invoice.id}`}</td>
                     <td className="py-3 px-4 text-gray-600">{formatDate(invoice.date)}</td>
                     <td className="py-3 px-4 text-gray-600">{invoice.Customer?.name || `Customer ${invoice.customerId}`}</td>
                     <td className="py-3 px-4 font-medium text-gray-900">{formatCurrency(invoice.total || 0)}</td>
@@ -394,8 +427,8 @@ export default function Invoices() {
                             data-dropdown="true"
                             style={{
                               minWidth: '192px',
-                              top: buttonRefs.current[invoice.id]?.getBoundingClientRect().top + (buttonRefs.current[invoice.id]?.getBoundingClientRect().height / 2) - 100,
-                              left: (buttonRefs.current[invoice.id]?.getBoundingClientRect().left || 0) - 200,
+                              top: dropdownPos.top,
+                              left: dropdownPos.left,
                             }}
                           >
                             {/* Show Button */}

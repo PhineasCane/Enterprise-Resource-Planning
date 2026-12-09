@@ -70,7 +70,7 @@ export default function ProductsForm({ isOpen, onClose, editProduct, onSuccess }
 
     try {
       if (editProduct) {
-        await dispatch(updateProduct({ id: editProduct.id, ...formData })).unwrap();
+        await dispatch(updateProduct({ id: editProduct.id, data: formData })).unwrap();
       } else {
         await dispatch(createProduct(formData)).unwrap();
       }

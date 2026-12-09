@@ -81,19 +81,13 @@ export default function PaymentsForm() {
       const response = await api.post('/payments', paymentData);
 
       if (response.status === 200 || response.status === 201) {
-        // Update invoice status to paid
-        const updateInvoiceResponse = await api.patch(`/invoices/${invoice.id}`, { status: 'paid' });
-
-        if (updateInvoiceResponse.status === 200) {
-          // Invalidate related caches so Dashboard updates immediately
-          queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-          queryClient.invalidateQueries({ queryKey: ['payments'] });
-          queryClient.invalidateQueries({ queryKey: ['invoices'] });
-          alert('Payment recorded successfully!');
-          navigate('/invoices');
-        } else {
-          alert('Payment recorded but failed to update invoice status');
-        }
+        // Backend createPayment already recalculates paidAmount and invoice status (paid/pending)
+        queryClient.invalidateQueries({ queryKey: ['dashboard-basic'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard-detailed'] });
+        queryClient.invalidateQueries({ queryKey: ['payments'] });
+        queryClient.invalidateQueries({ queryKey: ['invoices'] });
+        alert('Payment recorded successfully!');
+        navigate('/invoices');
       } else {
         alert(`Failed to record payment: ${response.data?.message || 'Unknown error'}`);
       }
@@ -315,7 +309,7 @@ export default function PaymentsForm() {
                 <div className="grid grid-cols-1 gap-4">
                   <div>
                     <Label className="text-sm font-medium text-gray-600">Invoice Number</Label>
-                    <p className="text-gray-900 font-medium text-lg mt-1">#{invoice?.id}</p>
+                    <p className="text-gray-900 font-medium text-lg mt-1">{invoice?.number || `#${invoice?.id}`}</p>
                   </div>
                   
                   <div className="grid grid-cols-2 gap-4">
@@ -332,7 +326,7 @@ export default function PaymentsForm() {
                   <div>
                     <Label className="text-sm font-medium text-gray-600">Payment Status</Label>
                     <div className="mt-1">
-                      {invoice?.status === 'Paid' ? (
+                      {invoice?.status?.toLowerCase() === 'paid' ? (
                         <Badge variant="default" className="bg-green-100 text-green-800 border-green-200">
                           <CheckCircle className="h-3 w-3 mr-1" />
                           Paid
@@ -340,7 +334,7 @@ export default function PaymentsForm() {
                       ) : (
                         <Badge variant="destructive" className="bg-red-100 text-red-800 border-red-200">
                           <AlertCircle className="h-3 w-3 mr-1" />
-                          Unpaid
+                          {invoice?.status ? invoice.status.charAt(0).toUpperCase() + invoice.status.slice(1) : 'Unpaid'}
                         </Badge>
                       )}
                     </div>

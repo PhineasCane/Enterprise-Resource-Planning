@@ -130,7 +130,16 @@ const inventorySlice = createSlice({
       })
       .addCase(createInventoryMovement.fulfilled, (state, action) => {
         state.status = "succeeded";
-        state.movements.unshift(action.payload);
+        if (action.payload?.inventory) {
+          const inventoryItem = state.items.find(item => item.productId === action.payload.inventory.productId);
+          if (inventoryItem) {
+            inventoryItem.quantity = action.payload.inventory.quantity;
+          }
+        }
+        const movement = action.payload?.movement || action.payload;
+        if (movement) {
+          state.movements.unshift(movement);
+        }
         state.error = null;
       })
       .addCase(createInventoryMovement.rejected, (state, action) => {
@@ -144,12 +153,16 @@ const inventorySlice = createSlice({
       .addCase(stockIn.fulfilled, (state, action) => {
         state.status = "succeeded";
         // Update inventory item quantity
-        const inventoryItem = state.items.find(item => item.productId === action.payload.inventory.productId);
-        if (inventoryItem) {
-          inventoryItem.quantity = action.payload.inventory.quantity;
+        if (action.payload?.inventory) {
+          const inventoryItem = state.items.find(item => item.productId === action.payload.inventory.productId);
+          if (inventoryItem) {
+            inventoryItem.quantity = action.payload.inventory.quantity;
+          }
         }
         // Add movement record
-        state.movements.unshift(action.payload.movement);
+        if (action.payload?.movement) {
+          state.movements.unshift(action.payload.movement);
+        }
         state.error = null;
       })
       .addCase(stockIn.rejected, (state, action) => {
@@ -163,12 +176,16 @@ const inventorySlice = createSlice({
       .addCase(stockOut.fulfilled, (state, action) => {
         state.status = "succeeded";
         // Update inventory item quantity
-        const inventoryItem = state.items.find(item => item.productId === action.payload.inventory.productId);
-        if (inventoryItem) {
-          inventoryItem.quantity = action.payload.inventory.quantity;
+        if (action.payload?.inventory) {
+          const inventoryItem = state.items.find(item => item.productId === action.payload.inventory.productId);
+          if (inventoryItem) {
+            inventoryItem.quantity = action.payload.inventory.quantity;
+          }
         }
         // Add movement record
-        state.movements.unshift(action.payload.movement);
+        if (action.payload?.movement) {
+          state.movements.unshift(action.payload.movement);
+        }
         state.error = null;
       })
       .addCase(stockOut.rejected, (state, action) => {

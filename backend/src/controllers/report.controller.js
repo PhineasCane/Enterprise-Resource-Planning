@@ -23,9 +23,10 @@ exports.getReports = async (req, res) => {
     const revenue = await Payment.sum("amount") || 0;
     const expenses = await Expense.sum("amount") || 0;
 
-    // paid vs unpaid invoices
+    // paid vs unpaid vs overdue invoices
     const paidCount = await Invoice.count({ where: { status: "paid" } }) || 0;
     const unpaidCount = await Invoice.count({ where: { status: "pending" } }) || 0;
+    const overdueCount = await Invoice.count({ where: { status: "overdue" } }) || 0;
 
     // top-selling products - Simplified approach
     let topProducts = [];
@@ -160,7 +161,7 @@ exports.getReports = async (req, res) => {
 
     const reportData = {
       revenueVsExpenses: { revenue, expenses },
-      invoiceStatus: { paid: paidCount, unpaid: unpaidCount },
+      invoiceStatus: { paid: paidCount, unpaid: unpaidCount, overdue: overdueCount },
       topProducts,
       customerRevenue,
       expenseBreakdown,

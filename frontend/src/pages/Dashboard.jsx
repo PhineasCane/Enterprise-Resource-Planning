@@ -84,12 +84,12 @@ export default function Dashboard() {
   useEffect(() => {
     dispatch(fetchCurrencies());
     
-    // Load saved currency from localStorage
+    // Load saved currency from localStorage once on mount
     const savedCurrency = localStorage.getItem('dashboard_currency');
-    if (savedCurrency && savedCurrency !== selectedSymbol) {
+    if (savedCurrency) {
       dispatch(setSelectedSymbol(savedCurrency));
     }
-  }, [dispatch, selectedSymbol]);
+  }, [dispatch]);
 
   // Debug logging (commented out to reduce console noise)
   // useEffect(() => {
@@ -301,12 +301,12 @@ export default function Dashboard() {
   const [lastUpdated, setLastUpdated] = useState(new Date());
   const [loadingTimeout, setLoadingTimeout] = useState(false);
   
-  // Update last updated timestamp when data changes
+  // Update last updated timestamp when data refreshes
   useEffect(() => {
-    if (stats && Object.keys(stats).length > 0) {
+    if (basicStats?.timeFilter || detailedStats?.timeFilter) {
       setLastUpdated(new Date());
     }
-  }, [stats?.timeFilter]); // Only update when timeFilter changes, not the entire stats object
+  }, [basicStats?.timeFilter, detailedStats?.timeFilter]);
   
   // Loading timeout protection
   useEffect(() => {

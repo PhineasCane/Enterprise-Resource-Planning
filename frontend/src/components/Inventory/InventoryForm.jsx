@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { stockIn, stockOut } from "../../store/slices/inventorySlice";
+import { fetchProducts } from "../../store/slices/productsSlice";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -9,13 +10,13 @@ import { Textarea } from "../ui/textarea";
 import { Badge } from "../ui/badge";
 import { Package, TrendingUp, TrendingDown } from "lucide-react";
 
-export default function InventoryForm({ isOpen, onClose, inventory, onSuccess }) {
+export default function InventoryForm({ isOpen, onClose, inventory, initialType = "in", onSuccess }) {
   const dispatch = useDispatch();
   const { products } = useSelector((state) => state.products);
   const { status, error } = useSelector((state) => state.inventory);
   const [formData, setFormData] = useState({
     productId: "",
-    type: "in", // 'in' for stock in, 'out' for stock out
+    type: initialType, // 'in' for stock in, 'out' for stock out
     amount: "",
     reason: "",
     reference: "",
@@ -23,10 +24,16 @@ export default function InventoryForm({ isOpen, onClose, inventory, onSuccess })
   });
 
   useEffect(() => {
+    if (isOpen && (!products || products.length === 0)) {
+      dispatch(fetchProducts({ page: 1, pageSize: 500, search: "" }));
+    }
+  }, [isOpen, products, dispatch]);
+
+  useEffect(() => {
     if (inventory) {
       setFormData({
         productId: inventory.productId?.toString() || "",
-        type: "in",
+        type: initialType || "in",
         amount: "",
         reason: "",
         reference: "",
@@ -35,14 +42,14 @@ export default function InventoryForm({ isOpen, onClose, inventory, onSuccess })
     } else {
       setFormData({
         productId: "",
-        type: "in",
+        type: initialType || "in",
         amount: "",
         reason: "",
         reference: "",
         notes: ""
       });
     }
-  }, [inventory]);
+  }, [inventory, initialType, isOpen]);
 
   const handleInputChange = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -78,9 +85,9 @@ export default function InventoryForm({ isOpen, onClose, inventory, onSuccess })
       }
 
       onSuccess();
-    } catch (error) {
-      console.error('Error performing inventory operation:', error);
-      alert('Error performing inventory operation: ' + error.message);
+    } catch (err) {
+      console.error('Error performing inventory operation:', err);
+      alert('Error performing inventory operation: ' + (err?.message || err));
     }
   };
 
@@ -144,7 +151,7 @@ export default function InventoryForm({ isOpen, onClose, inventory, onSuccess })
                       <Package className="h-4 w-4" />
                       <span>{product.name}</span>
                       <Badge variant="outline" className="ml-auto">
-                        {product.inventory?.quantity || 0} in stock
+                        {product.quantity ?? product.inventory?.quantity ?? 0} in stock
                       </Badge>
                     </div>
                   </SelectItem>

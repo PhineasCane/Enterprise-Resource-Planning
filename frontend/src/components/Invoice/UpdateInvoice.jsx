@@ -17,9 +17,9 @@ const UpdateInvoice = () => {
   const navigate = useNavigate();
   const { id } = useParams();
   
-  const { products } = useSelector((state) => state.products);
-  const { list: customers } = useSelector((state) => state.customers);
-  const { currentInvoice } = useSelector((state) => state.invoices);
+  const { products, loading: productsLoading } = useSelector((state) => state.products);
+  const { list: customers, loading: customersLoading } = useSelector((state) => state.customers);
+  const { currentInvoice, currentInvoiceLoading, currentInvoiceError } = useSelector((state) => state.invoices);
   
   const [formData, setFormData] = useState({
     customerId: "",
@@ -63,7 +63,7 @@ const UpdateInvoice = () => {
         items: currentInvoice.items?.map(item => ({
           productId: item.productId?.toString() || "",
           quantity: item.quantity?.toString() || "1",
-          pricePer: item.Product?.pricePer?.toString() || item.pricePer?.toString() || "0"
+          pricePer: item.pricePer?.toString() || item.unitPrice?.toString() || item.Product?.pricePer?.toString() || "0"
         })) || []
       });
     }
@@ -181,7 +181,7 @@ const UpdateInvoice = () => {
     navigate('/invoices');
   };
 
-  if (!currentInvoice) {
+  if (currentInvoiceLoading || (!currentInvoice && !currentInvoiceError)) {
     return (
       <div className="min-h-screen bg-gray-50 py-8">
         <div className="max-w-6xl mx-auto px-4">
@@ -189,6 +189,27 @@ const UpdateInvoice = () => {
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
             <p className="text-gray-600 text-lg">Loading invoice...</p>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (currentInvoiceError || !currentInvoice) {
+    return (
+      <div className="min-h-screen bg-gray-50 py-8">
+        <div className="max-w-6xl mx-auto px-4">
+          <Card>
+            <CardContent className="text-center py-16 space-y-4">
+              <p className="text-red-600 text-lg font-medium">
+                {typeof currentInvoiceError === "string"
+                  ? currentInvoiceError
+                  : currentInvoiceError?.message || "Failed to load invoice"}
+              </p>
+              <Button variant="outline" onClick={handleClose}>
+                Back to Invoices
+              </Button>
+            </CardContent>
+          </Card>
         </div>
       </div>
     );
@@ -214,7 +235,7 @@ const UpdateInvoice = () => {
             </div>
           </CardHeader>
           <CardContent>
-            {(!products || !customers) ? (
+            {(productsLoading || customersLoading) ? (
               <div className="flex items-center justify-center py-16">
                 <div className="text-center">
                   <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>

@@ -1,5 +1,5 @@
 const axios = require('axios');
-const { currencyList } = require('../utils/currencyList.js');
+const currencyList = require('../utils/currencyData');
 
 const EXCHANGE_RATE_API = 'https://api.exchangerate-api.com/v4/latest/KES';
 
@@ -39,17 +39,18 @@ class CurrencyService {
   }
 
   formatAmount(amount, currency) {
-    const currencyInfo = currencyList.find(c => c.currency_code === currency);
+    const currencyInfo = currencyList.find(c => c.code === currency);
     if (!currencyInfo) return amount.toString();
 
+    const decimals = currencyInfo.decimals ?? 2;
     const formatted = new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: currencyInfo.cent_precision,
-      maximumFractionDigits: currencyInfo.cent_precision
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
     }).format(amount);
 
-    return currencyInfo.currency_position === 'before'
-      ? `${currencyInfo.currency_symbol}${formatted}`
-      : `${formatted}${currencyInfo.currency_symbol}`;
+    return currencyInfo.position === 'before'
+      ? `${currencyInfo.symbol} ${formatted}`
+      : `${formatted} ${currencyInfo.symbol}`;
   }
 }
 

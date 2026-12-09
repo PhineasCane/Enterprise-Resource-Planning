@@ -27,6 +27,9 @@
       "assets/**/*",
       "frontend/dist/**/*",
       "backend/**/*",
+      "!backend/.env",
+      "!backend/.env.*",
+      "!backend/createAdmin.js",
       "package.json"
     ],
     "directories": {

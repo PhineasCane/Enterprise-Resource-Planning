@@ -30,6 +30,8 @@ export default function Products() {
   );
 
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [showFilter, setShowFilter] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editProduct, setEditProduct] = useState(null);
 
@@ -59,6 +61,20 @@ export default function Products() {
     dispatch(fetchProductList({ page, pageSize, search }));
     handleCloseForm();
   };
+
+  const handleDeleteProduct = async (productId) => {
+    if (!window.confirm("Are you sure you want to delete this product?")) return;
+    try {
+      await dispatch(deleteProduct(productId)).unwrap();
+      dispatch(fetchProductList({ page, pageSize, search }));
+    } catch (error) {
+      alert(error?.message || "Failed to delete product.");
+    }
+  };
+
+  const displayedProducts = (list || []).filter((p) =>
+    statusFilter === "all" ? true : p.status === statusFilter
+  );
 
   const formatCurrency = (amount) => {
     return `KSh ${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -112,7 +128,7 @@ export default function Products() {
             <div className="text-2xl font-bold">
               {list?.filter(product => product.status === 'active').length || 0}
             </div>
-            <p className="text-xs text-muted-foreground">Currently active</p>
+            <p className="text-xs text-muted-foreground">On current page</p>
           </CardContent>
         </Card>
         <Card>
@@ -132,7 +148,7 @@ export default function Products() {
                 return formatCurrency(totalRevenue);
               })()}
             </div>
-            <p className="text-xs text-muted-foreground">Current inventory value</p>
+            <p className="text-xs text-muted-foreground">Current page value</p>
           </CardContent>
         </Card>
         <Card>
@@ -144,7 +160,7 @@ export default function Products() {
             <div className="text-2xl font-bold">
               {list?.reduce((sum, product) => sum + (product.quantity || 0), 0) || 0}
             </div>
-            <p className="text-xs text-muted-foreground">In stock</p>
+            <p className="text-xs text-muted-foreground">On current page</p>
           </CardContent>
         </Card>
       </div>
@@ -163,9 +179,25 @@ export default function Products() {
                 className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
             </div>
-            <Button variant="outline" className="border-gray-300">
+            <Button
+              variant={showFilter ? "default" : "outline"}
+              className={showFilter ? "" : "border-gray-300"}
+              onClick={() => setShowFilter((prev) => !prev)}
+            >
               Filter
             </Button>
+            {showFilter && (
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+                <option value="discontinued">Discontinued</option>
+              </select>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -175,7 +207,7 @@ export default function Products() {
         <CardHeader>
           <CardTitle>Product List</CardTitle>
           <CardDescription>
-            {loading ? 'Loading...' : `${list?.length || 0} products found`}
+            {loading ? 'Loading...' : `${displayedProducts.length} products shown`}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -195,7 +227,7 @@ export default function Products() {
                 </tr>
               </thead>
               <tbody>
-                {list?.map((product) => (
+                {displayedProducts.map((product) => (
                   <tr key={product.id} className="border-b border-gray-100 hover:bg-gray-50">
                     <td className="py-3 px-4 font-mono text-xs text-gray-700">{product.sku || `#${product.id}`}</td>
                     <td className="py-3 px-4 font-medium text-gray-900">
@@ -236,7 +268,7 @@ export default function Products() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => dispatch(deleteProduct(product.id))}
+                          onClick={() => handleDeleteProduct(product.id)}
                           className="h-8 w-8 p-0 text-red-600 hover:text-red-700 cursor-pointer"
                         >
                           <Trash2 className="h-4 w-4" />

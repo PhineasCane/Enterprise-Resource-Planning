@@ -21,8 +21,6 @@ exports.getInvoicePDF = async (req, res, next) => {
       include: [
         { model: Customer, as: "Customer" },
         { model: InvoiceItem, as: "items" },
-        { model: ContactDetail, as: "contactDetail" },
-        { model: PaymentDetail, as: "paymentDetail" },
       ],
     });
     if (!invoice) {
@@ -99,76 +97,11 @@ exports.getInvoicePDF = async (req, res, next) => {
 
     // If no active ones found, try to get any available
     if (!contactDetail) {
-      const anyContact = await ContactDetail.findOne();
-      console.log("No active contact found, trying any contact:", JSON.stringify(anyContact, null, 2));
-      if (anyContact) {
-        contactDetail = anyContact;
-      }
+      contactDetail = await ContactDetail.findOne();
     }
     if (!paymentDetail) {
-      const anyPayment = await PaymentDetail.findOne();
-      console.log("No active payment found, trying any payment:", JSON.stringify(anyPayment, null, 2));
-      if (anyPayment) {
-        paymentDetail = anyPayment;
-      }
+      paymentDetail = await PaymentDetail.findOne();
     }
-
-    // Debug: Check if tables exist and have data
-    try {
-      const allContacts = await ContactDetail.findAll();
-      console.log(`Total contacts in database: ${allContacts.length}`);
-      const allPayments = await PaymentDetail.findAll();
-      console.log(`Total payment details in database: ${allPayments.length}`);
-      
-      // Check table structure
-      const contactTableInfo = await sequelize.query("SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'ContactDetails'");
-      console.log("ContactDetails table structure:", contactTableInfo[0]);
-      const paymentTableInfo = await sequelize.query("SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'PaymentDetails'");
-      console.log("PaymentDetails table structure:", paymentTableInfo[0]);
-      
-      // Check if we can insert a test record (this will help identify permission issues)
-      try {
-        const testContact = await ContactDetail.create({
-          name: "Test Contact",
-          email: "test@example.com",
-          telephone: "123-456-7890",
-          department: "Test Department",
-          isActive: true
-        });
-        console.log("Test contact created successfully:", testContact.id);
-        // Clean up the test record
-        await testContact.destroy();
-        console.log("Test contact cleaned up");
-      } catch (insertErr) {
-        console.error("Test insert failed:", insertErr);
-      }
-      
-      // Test payment details insert
-      try {
-        const testPayment = await PaymentDetail.create({
-          name: "Test Payment",
-          bank: "Test Bank",
-          accountNumber: "1234567890",
-          branch: "Test Branch",
-          bankCode: "TB001",
-          branchCode: "TB001",
-          swiftCode: "TESTSWIFT",
-          isDefault: false,
-          isActive: true
-        });
-        console.log("Test payment created successfully:", testPayment.id);
-        // Clean up the test record
-        await testPayment.destroy();
-        console.log("Test payment cleaned up");
-      } catch (insertErr) {
-        console.error("Test payment insert failed:", insertErr);
-      }
-    } catch (debugErr) {
-      console.error("Debug query error:", debugErr);
-    }
-
-    console.log("Contact Detail:", JSON.stringify(contactDetail, null, 2));
-    console.log("Payment Detail:", JSON.stringify(paymentDetail, null, 2));
 
     // generate PDF
     const pdfBuffer = await pdfService.generateInvoicePDF({
@@ -238,7 +171,7 @@ exports.getPaymentPDF = async (req, res, next) => {
             businessProfile.company_reg_number || "TAX-123456789",
           company_logo: "",
           public_server_file: "",
-          currency: businessProfile.currency || "KES",
+          currency: businessProfile.currency || "KSh",
           invoice_footer:
             businessProfile.invoice_footer || "Thank you for your business!",
         }
@@ -253,11 +186,9 @@ exports.getPaymentPDF = async (req, res, next) => {
           company_reg_number: "TAX-123456789",
           company_logo: "",
           public_server_file: "",
-          currency: "KES",
+          currency: "KSh",
           invoice_footer: "Thank you for your business!",
         };
-
-    console.log("Using settings:", JSON.stringify(settings, null, 2));
 
     // Add logo data to settings if it exists
     if (businessProfile?.company_logo) {
@@ -287,22 +218,6 @@ exports.getPaymentPDF = async (req, res, next) => {
 
 exports.generateInvoiceFromData = async (req, res, next) => {
   try {
-    // Debug: Check if models are imported correctly
-    console.log("ContactDetail model (from data):", typeof ContactDetail);
-    console.log("PaymentDetail model (from data):", typeof PaymentDetail);
-    
-    // Debug: Test database connection
-    try {
-      await sequelize.authenticate();
-      console.log("Database connection successful (from data)");
-      
-      // Check if tables exist
-      const tables = await sequelize.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'");
-      console.log("Available tables (from data):", tables[0].map(t => t.table_name));
-    } catch (dbErr) {
-      console.error("Database connection failed (from data):", dbErr);
-    }
-    
     const invoiceData = req.body;
 
     console.log("Received invoice data:", JSON.stringify(invoiceData, null, 2));
@@ -365,7 +280,7 @@ exports.generateInvoiceFromData = async (req, res, next) => {
             businessProfile.company_reg_number || "TAX-123456789",
           company_logo: "",
           public_server_file: "",
-          currency: businessProfile.currency || "USD",
+          currency: businessProfile.currency || "KSh",
           invoice_footer:
             businessProfile.invoice_footer || "Thank you for your business!",
         }
@@ -380,11 +295,9 @@ exports.generateInvoiceFromData = async (req, res, next) => {
           company_reg_number: "TAX-123456789",
           company_logo: "",
           public_server_file: "",
-          currency: "USD",
+          currency: "KSh",
           invoice_footer: "Thank you for your business!",
         };
-
-    console.log("Using settings:", JSON.stringify(settings, null, 2));
 
     // Add logo data to settings if it exists
     if (businessProfile?.company_logo) {
@@ -398,7 +311,6 @@ exports.generateInvoiceFromData = async (req, res, next) => {
       contactDetail = await ContactDetail.findOne({
         where: { isActive: true },
       });
-      console.log("Contact query successful for generateInvoiceFromData");
     } catch (contactErr) {
       console.error("Error fetching contact details:", contactErr);
     }
@@ -407,80 +319,17 @@ exports.generateInvoiceFromData = async (req, res, next) => {
       paymentDetail = await PaymentDetail.findOne({
         where: { isActive: true },
       });
-      console.log("Payment query successful for generateInvoiceFromData");
     } catch (paymentErr) {
       console.error("Error fetching payment details:", paymentErr);
     }
 
     // If no active ones found, try to get any available
     if (!contactDetail) {
-      const anyContact = await ContactDetail.findOne();
-      console.log("No active contact found (from data), trying any contact:", JSON.stringify(anyContact, null, 2));
-      if (anyContact) {
-        contactDetail = anyContact;
-      }
+      contactDetail = await ContactDetail.findOne();
     }
     if (!paymentDetail) {
-      const anyPayment = await PaymentDetail.findOne();
-      console.log("No active payment found (from data), trying any payment:", JSON.stringify(anyPayment, null, 2));
-      if (anyPayment) {
-        paymentDetail = anyPayment;
-      }
+      paymentDetail = await PaymentDetail.findOne();
     }
-
-    // Debug: Check if tables exist and have data
-    try {
-      const allContacts = await ContactDetail.findAll();
-      console.log(`Total contacts in database (from data): ${allContacts.length}`);
-      const allPayments = await PaymentDetail.findAll();
-      console.log(`Total payment details in database (from data): ${allPayments.length}`);
-      
-      // Check table structure
-      const contactTableInfo = await sequelize.query("SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'ContactDetails'");
-      console.log("ContactDetails table structure (from data):", contactTableInfo[0]);
-      const paymentTableInfo = await sequelize.query("SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'PaymentDetails'");
-      console.log("PaymentDetails table structure (from data):", paymentTableInfo[0]);
-      
-      // Test insert operations for both tables
-      try {
-        const testContact = await ContactDetail.create({
-          name: "Test Contact From Data",
-          email: "testfromdata@example.com",
-          telephone: "123-456-7890",
-          department: "Test Department",
-          isActive: true
-        });
-        console.log("Test contact created successfully (from data):", testContact.id);
-        await testContact.destroy();
-        console.log("Test contact cleaned up (from data)");
-      } catch (insertErr) {
-        console.error("Test insert failed (from data):", insertErr);
-      }
-      
-      try {
-        const testPayment = await PaymentDetail.create({
-          name: "Test Payment From Data",
-          bank: "Test Bank",
-          accountNumber: "1234567890",
-          branch: "Test Branch",
-          bankCode: "TB001",
-          branchCode: "TB001",
-          swiftCode: "TESTSWIFT",
-          isDefault: false,
-          isActive: true
-        });
-        console.log("Test payment created successfully (from data):", testPayment.id);
-        await testPayment.destroy();
-        console.log("Test payment cleaned up (from data)");
-      } catch (insertErr) {
-        console.error("Test payment insert failed (from data):", insertErr);
-      }
-    } catch (debugErr) {
-      console.error("Debug query error (from data):", debugErr);
-    }
-
-    console.log("Contact Detail (from data):", JSON.stringify(contactDetail, null, 2));
-    console.log("Payment Detail (from data):", JSON.stringify(paymentDetail, null, 2));
 
     // generate PDF from form data
     const pdfBuffer = await pdfService.generateInvoicePDF({

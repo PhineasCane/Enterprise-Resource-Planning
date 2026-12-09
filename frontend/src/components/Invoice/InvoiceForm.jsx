@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { fetchProducts } from "../../store/slices/productsSlice";
 import { fetchCustomers } from "../../store/slices/customersSlice";
 import { createInvoice, updateInvoice } from "../../store/slices/invoicesSlice";
@@ -21,9 +21,8 @@ import { X, Plus, Trash2, ArrowLeft } from "lucide-react";
 export default function InvoiceForm({ invoice, onClose, onSuccess }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { id } = useParams(); // Get invoice ID from URL for editing
-  const { products } = useSelector((state) => state.products);
-  const { list: customers } = useSelector((state) => state.customers);
+  const { products, loading: productsLoading } = useSelector((state) => state.products);
+  const { list: customers, loading: customersLoading } = useSelector((state) => state.customers);
   const { loading } = useSelector((state) => state.invoices);
 
 
@@ -74,7 +73,7 @@ export default function InvoiceForm({ invoice, onClose, onSuccess }) {
           invoice.items?.map((item) => ({
             productId: item.productId?.toString() || "",
             quantity: item.quantity?.toString() || "1",
-            pricePer: item.Product?.pricePer?.toString() || "0",
+            pricePer: item.pricePer?.toString() || item.unitPrice?.toString() || item.Product?.pricePer?.toString() || "0",
           })) || [],
       });
     }
@@ -250,21 +249,23 @@ export default function InvoiceForm({ invoice, onClose, onSuccess }) {
             </Button>
           </CardHeader>
           <CardContent>
-            {!products ||
-            !customers ||
-            products.length === 0 ||
-            customers.length === 0 ? (
+            {(productsLoading || customersLoading) ? (
               <div className="flex items-center justify-center py-16">
                 <div className="text-center">
                   <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
                   <p className="text-gray-600 text-lg">
-                    {!products || !customers
-                      ? "Loading products and customers..."
-                      : "No products or customers available"}
+                    Loading products and customers...
                   </p>
-                  <p className="text-sm text-gray-500 mt-2">
-                    Products: {products ? products.length : "undefined"} |
-                    Customers: {customers ? customers.length : "undefined"}
+                </div>
+              </div>
+            ) : (!products?.length || !customers?.length) ? (
+              <div className="flex items-center justify-center py-16">
+                <div className="text-center space-y-3">
+                  <p className="text-gray-700 text-lg font-medium">
+                    No products or customers available yet
+                  </p>
+                  <p className="text-sm text-gray-500">
+                    Products: {products ? products.length : 0} | Customers: {customers ? customers.length : 0}. Please create at least one customer and one product before creating an invoice.
                   </p>
                 </div>
               </div>

@@ -4,8 +4,9 @@
  * @returns {limit, offset}
  */
 function getPagination(page = 1, pageSize = 10) {
-  const limit = +pageSize;
-  const offset = (page - 1) * limit;
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const limit = Math.min(500, Math.max(1, parseInt(pageSize, 10) || 10));
+  const offset = (parsedPage - 1) * limit;
   return { limit, offset };
 }
 
@@ -16,7 +17,9 @@ function getPagination(page = 1, pageSize = 10) {
  */
 function getPagingData(data, page, pageSize) {
   const { count: total, rows: items } = data;
-  return { items, total, page, pageSize };
+  const normalizedPage = Math.max(1, parseInt(page, 10) || 1);
+  const normalizedPageSize = Math.min(500, Math.max(1, parseInt(pageSize, 10) || 10));
+  return { items, total, page: normalizedPage, pageSize: normalizedPageSize };
 }
 
 module.exports = { getPagination, getPagingData };

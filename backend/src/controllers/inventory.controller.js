@@ -1,16 +1,19 @@
+const { Op, col } = require("sequelize");
 const { Inventory, InventoryMovement, Product } = require("../models");
 const { getPagination, getPagingData } = require("../utils/pagination");
 const InventoryService = require("../services/inventory.service");
+const { clearDashboardCache } = require("./dashboard.controller");
 
 // GET /api/inventory
 exports.fetchInventory = async (req, res) => {
   try {
     const { page = 1, pageSize = 10, search = "" } = req.query;
-    const where = search
+    const trimmedSearch = String(search || "").trim();
+    const where = trimmedSearch
       ? { 
-          [require("sequelize").Op.or]: [
-            { productName: { [require("sequelize").Op.like]: `%${search}%` } },
-            { productId: search }
+          [Op.or]: [
+            { productName: { [Op.iLike]: `%${trimmedSearch}%` } },
+            ...(/^\d+$/.test(trimmedSearch) ? [{ productId: parseInt(trimmedSearch, 10) }] : [])
           ]
         }
       : {};
@@ -100,22 +103,29 @@ exports.stockIn = async (req, res) => {
       });
     }
 
+    const numericAmount = parseInt(amount, 10);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ message: "Amount must be a positive integer" });
+    }
+
     const result = await InventoryService.stockIn(
-      parseInt(productId),
+      parseInt(productId, 10),
       productName,
-      parseInt(amount),
+      numericAmount,
       reason || 'Stock In',
       reference,
       notes
     );
 
+    clearDashboardCache();
     res.json({
       message: "Stock added successfully",
       ...result
     });
   } catch (error) {
     console.error('Error adding stock:', error);
-    res.status(500).json({ message: "Error adding stock", error: error.message });
+    const status = error.message?.includes('must be') ? 400 : 500;
+    res.status(status).json({ message: error.message || "Error adding stock", error: error.message });
   }
 };
 
@@ -130,22 +140,29 @@ exports.stockOut = async (req, res) => {
       });
     }
 
+    const numericAmount = parseInt(amount, 10);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ message: "Amount must be a positive integer" });
+    }
+
     const result = await InventoryService.stockOut(
-      parseInt(productId),
+      parseInt(productId, 10),
       productName,
-      parseInt(amount),
+      numericAmount,
       reason || 'Stock Out',
       reference,
       notes
     );
 
+    clearDashboardCache();
     res.json({
       message: "Stock removed successfully",
       ...result
     });
   } catch (error) {
     console.error('Error removing stock:', error);
-    res.status(500).json({ message: "Error removing stock", error: error.message });
+    const isClientError = error.message?.includes('Insufficient stock') || error.message?.includes('No inventory record') || error.message?.includes('must be');
+    res.status(isClientError ? 400 : 500).json({ message: error.message || "Error removing stock", error: error.message });
   }
 };
 
@@ -153,18 +170,29 @@ exports.stockOut = async (req, res) => {
 exports.updateReorderLevel = async (req, res) => {
   try {
     const { reorderLevel } = req.body;
+    const idParam = parseInt(req.params.id, 10);
 
-    if (reorderLevel === undefined || reorderLevel < 0) {
+    if (reorderLevel === undefined || Number(reorderLevel) < 0 || Number.isNaN(Number(reorderLevel))) {
       return res.status(400).json({ 
         message: "Reorder level must be a non-negative number" 
       });
     }
 
+    // Support either Inventory.id or Product.id
+    let targetInventory = await Inventory.findByPk(idParam);
+    if (!targetInventory) {
+      targetInventory = await Inventory.findOne({ where: { productId: idParam } });
+    }
+    if (!targetInventory) {
+      return res.status(404).json({ message: `No inventory record found for ${idParam}` });
+    }
+
     const result = await InventoryService.updateReorderLevel(
-      parseInt(req.params.id),
-      parseInt(reorderLevel)
+      targetInventory.productId,
+      parseInt(reorderLevel, 10)
     );
 
+    clearDashboardCache();
     res.json({
       message: "Reorder level updated successfully",
       inventory: result
@@ -179,9 +207,13 @@ exports.updateReorderLevel = async (req, res) => {
 exports.getInventoryMovements = async (req, res) => {
   try {
     const { limit = 50 } = req.query;
+    const idParam = parseInt(req.params.id, 10);
+    const inventory = await Inventory.findByPk(idParam);
+    const productId = inventory ? inventory.productId : idParam;
+
     const movements = await InventoryService.getProductMovements(
-      parseInt(req.params.id),
-      parseInt(limit)
+      productId,
+      parseInt(limit, 10) || 50
     );
 
     res.json(movements);
@@ -255,61 +287,27 @@ exports.createInventoryMovement = async (req, res) => {
       });
     }
 
-    // Get current inventory
-    let inventory = await Inventory.findOne({ where: { productId } });
-    if (!inventory) {
-      return res.status(404).json({ 
-        message: "No inventory record found for this product" 
-      });
+    const numericAmount = parseInt(amount, 10);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ message: "Amount must be a positive integer" });
     }
 
-    const previousQuantity = inventory.quantity;
-    let newQuantity;
+    const parsedProductId = parseInt(productId, 10);
+    const result = type === 'in'
+      ? await InventoryService.stockIn(parsedProductId, productName, numericAmount, reason || 'Stock In', reference, notes)
+      : await InventoryService.stockOut(parsedProductId, productName, numericAmount, reason || 'Stock Out', reference, notes);
 
-    if (type === 'in') {
-      newQuantity = previousQuantity + parseInt(amount);
-    } else {
-      if (previousQuantity < parseInt(amount)) {
-        return res.status(400).json({ 
-          message: `Insufficient stock. Available: ${previousQuantity}, Requested: ${amount}` 
-        });
-      }
-      newQuantity = previousQuantity - parseInt(amount);
-    }
-
-    // Create movement record
-  const movement = await InventoryMovement.create({
-    productId,
-      productName,
-    type,
-      amount: parseInt(amount),
-      reason: reason || `${type === 'in' ? 'Stock In' : 'Stock Out'}`,
-      reference,
-      notes,
-      previousQuantity,
-      newQuantity,
-      date: new Date()
-    });
-
-    // Update inventory quantity
-    await inventory.update({ 
-      quantity: newQuantity,
-      lastUpdated: new Date()
-    });
+    clearDashboardCache();
 
     res.status(201).json({
       message: "Inventory movement created successfully",
-      movement,
-      inventory: {
-        id: inventory.id,
-        productId: inventory.productId,
-        quantity: newQuantity,
-        previousQuantity
-      }
+      movement: result.movement,
+      inventory: result.inventory
     });
   } catch (error) {
     console.error('Error creating inventory movement:', error);
-    res.status(500).json({ message: "Error creating inventory movement", error: error.message });
+    const isClientError = error.message?.includes('Insufficient stock') || error.message?.includes('No inventory record') || error.message?.includes('must be');
+    res.status(isClientError ? 400 : 500).json({ message: error.message || "Error creating inventory movement", error: error.message });
   }
 };
 
@@ -333,7 +331,7 @@ exports.getLowStockItems = async (req, res) => {
     const data = await Inventory.findAndCountAll({
       where: {
         quantity: {
-          [require("sequelize").Op.lte]: require("sequelize").col('reorderLevel')
+          [Op.lte]: col('reorderLevel')
         }
       },
     limit,

@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const inventoryController = require("../controllers/inventory.controller");
 const { protect } = require("../middlewares/auth.middleware");
+const { restrictTo } = require("../middlewares/role.middleware");
 
 // Apply authentication middleware to all routes
 router.use(protect);
@@ -19,19 +20,19 @@ router.get("/low-stock", inventoryController.getLowStockItems);
 router.get("/movements", inventoryController.getAllInventoryMovements);
 
 // POST /api/inventory/movements - Create new inventory movement
-router.post("/movements", inventoryController.createInventoryMovement);
+router.post("/movements", restrictTo("Admin", "Manager"), inventoryController.createInventoryMovement);
 
 // POST /api/inventory/stock-in - Add stock to inventory
-router.post("/stock-in", inventoryController.stockIn);
+router.post("/stock-in", restrictTo("Admin", "Manager"), inventoryController.stockIn);
 
 // POST /api/inventory/stock-out - Remove stock from inventory
-router.post("/stock-out", inventoryController.stockOut);
+router.post("/stock-out", restrictTo("Admin", "Manager"), inventoryController.stockOut);
 
 // GET /api/inventory/:id/movements - Get movements for specific inventory item
 router.get("/:id/movements", inventoryController.getInventoryMovements);
 
 // PUT /api/inventory/:id/reorder-level - Update reorder level
-router.put("/:id/reorder-level", inventoryController.updateReorderLevel);
+router.put("/:id/reorder-level", restrictTo("Admin", "Manager"), inventoryController.updateReorderLevel);
 
 // GET /api/inventory/:id - Get specific inventory item (MUST BE LAST)
 router.get("/:id", inventoryController.getInventory);

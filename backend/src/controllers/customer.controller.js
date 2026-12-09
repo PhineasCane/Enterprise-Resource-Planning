@@ -1,16 +1,19 @@
+const { Op } = require("sequelize");
 const { Customer, Invoice, Payment } = require("../models");
 const { getPagination, getPagingData } = require("../utils/pagination");
+const { clearDashboardCache } = require("./dashboard.controller");
 
 // GET /api/customers
 exports.fetchCustomers = async (req, res) => {
   const { page = 1, pageSize = 10, search = "" } = req.query;
-  const where = search
+  const trimmedSearch = String(search || "").trim();
+  const where = trimmedSearch
     ? {
-        [Customer.sequelize.Op.or]: [
-          { name: { [Customer.sequelize.Op.iLike]: `%${search}%` } },
-          { email: { [Customer.sequelize.Op.iLike]: `%${search}%` } },
-          { phone: { [Customer.sequelize.Op.iLike]: `%${search}%` } },
-          { taxPin: { [Customer.sequelize.Op.iLike]: `%${search}%` } },
+        [Op.or]: [
+          { name: { [Op.iLike]: `%${trimmedSearch}%` } },
+          { email: { [Op.iLike]: `%${trimmedSearch}%` } },
+          { phone: { [Op.iLike]: `%${trimmedSearch}%` } },
+          { taxPin: { [Op.iLike]: `%${trimmedSearch}%` } },
         ]
       }
     : {};
@@ -48,6 +51,7 @@ exports.getCustomer = async (req, res) => {
 exports.createCustomer = async (req, res) => {
   try {
     const customer = await Customer.create(req.body);
+    clearDashboardCache();
     res.status(201).json(customer);
   } catch (error) {
     console.error("Error creating customer:", error);
@@ -64,6 +68,7 @@ exports.updateCustomer = async (req, res) => {
       return res.status(404).json({ message: "Customer not found" });
     }
     await customer.update(req.body);
+    clearDashboardCache();
     res.json(customer);
   } catch (error) {
     console.error("Error updating customer:", error);
@@ -86,6 +91,7 @@ exports.deleteCustomer = async (req, res) => {
     if (!deleted) {
       return res.status(404).json({ message: "Customer not found" });
     }
+    clearDashboardCache();
     res.status(204).send();
   } catch (error) {
     console.error("Error deleting customer:", error);

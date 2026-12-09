@@ -11,9 +11,9 @@ export default function CustomTitlebar() {
         style={{ WebkitAppRegion: "no-drag" }}
       >
         {/* These buttons will call Electron via preload.js IPC */}
-        <button onClick={() => window.electronAPI.minimize()}>—</button>
-        <button onClick={() => window.electronAPI.maximizeRestore()}>⬜</button>
-        <button onClick={() => window.electronAPI.close()}>✕</button>
+        <button onClick={() => window.electronAPI?.minimize?.() ?? window.ipc?.invoke?.("window:minimize")}>—</button>
+        <button onClick={() => window.electronAPI?.maximizeRestore?.() ?? window.ipc?.invoke?.("window:maximizeRestore")}>⬜</button>
+        <button onClick={() => window.electronAPI?.close?.() ?? window.ipc?.invoke?.("window:close")}>✕</button>
       </div>
     </div>
   );

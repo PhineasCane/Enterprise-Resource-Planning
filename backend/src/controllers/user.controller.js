@@ -1,3 +1,4 @@
+const { Op } = require("sequelize");
 const { User } = require("../models");
 const { getPagination, getPagingData } = require("../utils/pagination");
 const bcrypt = require("bcryptjs");
@@ -5,21 +6,17 @@ const bcrypt = require("bcryptjs");
 // GET /api/users
 exports.fetchUsers = async (req, res) => {
   try {
-    console.log('fetchUsers controller called');
-    console.log('Request query:', req.query);
-    console.log('Request user:', req.user);
-    
     const { page = 1, pageSize = 10, search = "" } = req.query;
-    const where = search
-      ? { 
-          [require("sequelize").Op.or]: [
-            { name: { [require("sequelize").Op.like]: `%${search}%` } },
-            { email: { [require("sequelize").Op.like]: `%${search}%` } },
-            { role: { [require("sequelize").Op.like]: `%${search}%` } },
-            { id: search }
-          ]
-        }
-      : {};
+    const trimmedSearch = String(search || "").trim();
+    const orConditions = trimmedSearch
+      ? [
+          { name: { [Op.iLike]: `%${trimmedSearch}%` } },
+          { email: { [Op.iLike]: `%${trimmedSearch}%` } },
+          { role: { [Op.iLike]: `%${trimmedSearch}%` } },
+          ...(/^\d+$/.test(trimmedSearch) ? [{ id: parseInt(trimmedSearch, 10) }] : [])
+        ]
+      : [];
+    const where = trimmedSearch ? { [Op.or]: orConditions } : {};
     const { limit, offset } = getPagination(page, pageSize);
 
     console.log('Database query params:', { where, limit, offset, page, pageSize });
@@ -125,6 +122,20 @@ exports.updateUser = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
+    // Prevent Managers from editing Admin/Manager accounts or escalating roles
+    if (req.user?.role !== 'Admin') {
+      if (user.role !== 'Staff') {
+        return res.status(403).json({
+          message: "Managers can only update Staff accounts"
+        });
+      }
+      if (role && role !== 'Staff') {
+        return res.status(403).json({
+          message: "Managers cannot assign Admin or Manager roles"
+        });
+      }
+    }
+
     // Validate role if provided
     if (role) {
       const validRoles = ['Admin', 'Manager', 'Staff'];
@@ -180,12 +191,12 @@ exports.deleteUser = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
-    // Prevent deleting the last admin
-    if (user.role === 'Admin') {
-      const adminCount = await User.count({ where: { role: 'Admin' } });
+    // Prevent deleting the last active admin
+    if (user.role === 'Admin' && user.isActive) {
+      const adminCount = await User.count({ where: { role: 'Admin', isActive: true } });
       if (adminCount <= 1) {
         return res.status(400).json({ 
-          message: "Cannot delete the last admin user" 
+          message: "Cannot delete the last active admin user" 
         });
       }
     }

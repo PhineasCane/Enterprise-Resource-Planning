@@ -19,38 +19,44 @@ async function generateInvoicePDF({ model, settings, dateFormat, contactDetail, 
   });
 
   // 2) Launch headless Chrome
-  const browser = await puppeteer.launch({
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-  });
-  const page = await browser.newPage();
-
-  // 3) Ensure print media rules (@page) are used
-  await page.emulateMediaType("print");
-
-  // 4) Load HTML and wait for assets
-  await page.setContent(html, { waitUntil: "networkidle0" });
-
-  // 5) Extra safety: wait for fonts and images to settle
+  let browser;
   try {
-    await page.evaluateHandle(() => (document.fonts ? document.fonts.ready : Promise.resolve()));
-  } catch {}
-  await page.waitForFunction(() =>
-    Array.from(document.images || []).every((img) => img.complete)
-  );
+    browser = await puppeteer.launch({
+      args: ["--no-sandbox", "--disable-setuid-sandbox"],
+    });
+    const page = await browser.newPage();
 
-  // 6) Generate PDF buffer
-  const pdfBuffer = await page.pdf({
-    // Let CSS @page control size and margins (see invoice.pug @page)
-    preferCSSPageSize: true,
-    printBackground: true,
-    margin: { top: "0", right: "0", bottom: "0", left: "0" },
-    // format can be omitted when using preferCSSPageSize + @page size,
-    // but keeping it is fine as a fallback:
-    format: "A4",
-  });
+    // 3) Ensure print media rules (@page) are used
+    await page.emulateMediaType("print");
 
-  await browser.close();
-  return pdfBuffer;
+    // 4) Load HTML and wait for assets
+    await page.setContent(html, { waitUntil: "networkidle0" });
+
+    // 5) Extra safety: wait for fonts and images to settle
+    try {
+      await page.evaluateHandle(() => (document.fonts ? document.fonts.ready : Promise.resolve()));
+    } catch {}
+    await page.waitForFunction(() =>
+      Array.from(document.images || []).every((img) => img.complete)
+    );
+
+    // 6) Generate PDF buffer
+    const pdfBuffer = await page.pdf({
+      // Let CSS @page control size and margins (see invoice.pug @page)
+      preferCSSPageSize: true,
+      printBackground: true,
+      margin: { top: "0", right: "0", bottom: "0", left: "0" },
+      // format can be omitted when using preferCSSPageSize + @page size,
+      // but keeping it is fine as a fallback:
+      format: "A4",
+    });
+
+    return pdfBuffer;
+  } finally {
+    if (browser) {
+      await browser.close();
+    }
+  }
 }
 
 async function generatePaymentPDF({ model, settings, dateFormat }) {
@@ -64,38 +70,44 @@ async function generatePaymentPDF({ model, settings, dateFormat }) {
   });
 
   // 2) Launch headless Chrome
-  const browser = await puppeteer.launch({
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-  });
-  const page = await browser.newPage();
-
-  // 3) Ensure print media rules (@page) are used
-  await page.emulateMediaType("print");
-
-  // 4) Load HTML and wait for assets
-  await page.setContent(html, { waitUntil: "networkidle0" });
-
-  // 5) Extra safety: wait for fonts and images to settle
+  let browser;
   try {
-    await page.evaluateHandle(() => (document.fonts ? document.fonts.ready : Promise.resolve()));
-  } catch {}
-  await page.waitForFunction(() =>
-    Array.from(document.images || []).every((img) => img.complete)
-  );
+    browser = await puppeteer.launch({
+      args: ["--no-sandbox", "--disable-setuid-sandbox"],
+    });
+    const page = await browser.newPage();
 
-  // 6) Generate PDF buffer
-  const pdfBuffer = await page.pdf({
-    // Let CSS @page control size and margins (see payment.pug @page)
-    preferCSSPageSize: true,
-    printBackground: true,
-    margin: { top: "0", right: "0", bottom: "0", left: "0" },
-    // format can be omitted when using preferCSSPageSize + @page size,
-    // but keeping it is fine as a fallback:
-    format: "A4",
-  });
+    // 3) Ensure print media rules (@page) are used
+    await page.emulateMediaType("print");
 
-  await browser.close();
-  return pdfBuffer;
+    // 4) Load HTML and wait for assets
+    await page.setContent(html, { waitUntil: "networkidle0" });
+
+    // 5) Extra safety: wait for fonts and images to settle
+    try {
+      await page.evaluateHandle(() => (document.fonts ? document.fonts.ready : Promise.resolve()));
+    } catch {}
+    await page.waitForFunction(() =>
+      Array.from(document.images || []).every((img) => img.complete)
+    );
+
+    // 6) Generate PDF buffer
+    const pdfBuffer = await page.pdf({
+      // Let CSS @page control size and margins (see payment.pug @page)
+      preferCSSPageSize: true,
+      printBackground: true,
+      margin: { top: "0", right: "0", bottom: "0", left: "0" },
+      // format can be omitted when using preferCSSPageSize + @page size,
+      // but keeping it is fine as a fallback:
+      format: "A4",
+    });
+
+    return pdfBuffer;
+  } finally {
+    if (browser) {
+      await browser.close();
+    }
+  }
 }
 
 module.exports = { generateInvoicePDF, generatePaymentPDF };

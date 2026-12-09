@@ -5,9 +5,9 @@ class InventoryService {
   /**
    * Get or create inventory record for a product
    */
-  static async getOrCreateInventory(productId, productName) {
+  static async getOrCreateInventory(productId, productName, options = {}) {
     try {
-      let inventory = await Inventory.findOne({ where: { productId } });
+      let inventory = await Inventory.findOne({ where: { productId }, transaction: options.transaction });
       
       if (!inventory) {
         inventory = await Inventory.create({
@@ -15,7 +15,7 @@ class InventoryService {
           productName,
           quantity: 0,
           reorderLevel: 5
-        });
+        }, { transaction: options.transaction });
       }
       
       return inventory;
@@ -33,8 +33,17 @@ class InventoryService {
     const transaction = options.transaction || (await sequelize.transaction());
     
     try {
-      // Get or create inventory record
-      let inventory = await Inventory.findOne({ where: { productId }, transaction });
+      const numericAmount = ensureNumeric(amount);
+      if (!numericAmount || numericAmount <= 0) {
+        throw new Error('Stock-in amount must be greater than zero');
+      }
+
+      // Get or create inventory record with row lock
+      let inventory = await Inventory.findOne({
+        where: { productId },
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      });
       if (!inventory) {
         inventory = await Inventory.create({
           productId,
@@ -45,20 +54,20 @@ class InventoryService {
       }
       
       const previousQuantity = inventory.quantity;
-      const newQuantity = previousQuantity + ensureNumeric(amount);
+      const newQuantity = previousQuantity + numericAmount;
       
       // Update inventory
       await inventory.update({
         quantity: newQuantity,
-        productName: productName // Update product name in case it changed
+        productName: productName || inventory.productName
       }, { transaction });
       
       // Record movement
-      await InventoryMovement.create({
+      const movement = await InventoryMovement.create({
         productId,
-        productName,
+        productName: productName || inventory.productName,
         type: 'in',
-        amount: ensureNumeric(amount),
+        amount: numericAmount,
         reason,
         reference,
         notes,
@@ -73,13 +82,8 @@ class InventoryService {
       
       return {
         success: true,
-        inventory,
-        movement: {
-          type: 'in',
-          amount,
-          previousQuantity,
-          newQuantity
-        }
+        inventory: inventory.toJSON(),
+        movement: movement.toJSON()
       };
     } catch (error) {
       if (isInternalTx) {
@@ -98,15 +102,23 @@ class InventoryService {
     const transaction = options.transaction || (await sequelize.transaction());
     
     try {
-      // Get inventory record
-      const inventory = await Inventory.findOne({ where: { productId }, transaction });
+      const requestedAmount = ensureNumeric(amount);
+      if (!requestedAmount || requestedAmount <= 0) {
+        throw new Error('Stock-out amount must be greater than zero');
+      }
+
+      // Get inventory record with row lock
+      const inventory = await Inventory.findOne({
+        where: { productId },
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      });
       
       if (!inventory) {
         throw new Error(`No inventory record found for product ${productId}`);
       }
       
       const previousQuantity = inventory.quantity;
-      const requestedAmount = ensureNumeric(amount);
       
       // Check if enough stock available
       if (previousQuantity < requestedAmount) {
@@ -118,13 +130,13 @@ class InventoryService {
       // Update inventory
       await inventory.update({
         quantity: newQuantity,
-        productName: productName // Update product name in case it changed
+        productName: productName || inventory.productName
       }, { transaction });
       
       // Record movement
-      await InventoryMovement.create({
+      const movement = await InventoryMovement.create({
         productId,
-        productName,
+        productName: productName || inventory.productName,
         type: 'out',
         amount: requestedAmount,
         reason,
@@ -141,13 +153,8 @@ class InventoryService {
       
       return {
         success: true,
-        inventory,
-        movement: {
-          type: 'out',
-          amount: requestedAmount,
-          previousQuantity,
-          newQuantity
-        }
+        inventory: inventory.toJSON(),
+        movement: movement.toJSON()
       };
     } catch (error) {
       if (isInternalTx) {
@@ -161,9 +168,12 @@ class InventoryService {
   /**
    * Get current stock level for a product
    */
-  static async getCurrentStock(productId) {
+  static async getCurrentStock(productId, options = {}) {
     try {
-      const inventory = await Inventory.findOne({ where: { productId } });
+      const inventory = await Inventory.findOne({
+        where: { productId },
+        transaction: options.transaction
+      });
       return inventory ? inventory.quantity : 0;
     } catch (error) {
       console.error('Error getting current stock:', error);
@@ -174,9 +184,9 @@ class InventoryService {
   /**
    * Check if product has sufficient stock
    */
-  static async hasSufficientStock(productId, requestedAmount) {
+  static async hasSufficientStock(productId, requestedAmount, options = {}) {
     try {
-      const currentStock = await this.getCurrentStock(productId);
+      const currentStock = await this.getCurrentStock(productId, options);
       return currentStock >= ensureNumeric(requestedAmount);
     } catch (error) {
       console.error('Error checking stock sufficiency:', error);
@@ -235,9 +245,12 @@ class InventoryService {
   /**
    * Update reorder level for a product
    */
-  static async updateReorderLevel(productId, newReorderLevel) {
+  static async updateReorderLevel(productId, newReorderLevel, options = {}) {
     try {
-      const inventory = await Inventory.findOne({ where: { productId } });
+      const inventory = await Inventory.findOne({
+        where: { productId },
+        transaction: options.transaction
+      });
       
       if (!inventory) {
         throw new Error(`No inventory record found for product ${productId}`);
@@ -245,7 +258,7 @@ class InventoryService {
       
       await inventory.update({
         reorderLevel: ensureNumeric(newReorderLevel)
-      });
+      }, { transaction: options.transaction });
       
       return inventory;
     } catch (error) {

@@ -60,16 +60,29 @@ export default function Payments() {
     return new Date(dateString).getFullYear();
   };
 
+  const formatPaymentMethod = (method) => {
+    const labels = {
+      cash: 'Cash',
+      bank_transfer: 'Bank Transfer',
+      mobile_money: 'M-Pesa',
+      check: 'Cheque',
+      credit_card: 'Credit Card'
+    };
+    return labels[method?.toLowerCase()] || method || 'Unknown';
+  };
+
   const getPaymentMethodIcon = (method) => {
-    switch (method) {
-      case 'Cash':
+    switch (method?.toLowerCase()) {
+      case 'cash':
         return <DollarSign className="h-4 w-4 text-green-600" />;
-      case 'Bank Transfer':
+      case 'bank_transfer':
         return <CreditCard className="h-4 w-4 text-blue-600" />;
-      case 'MPesa':
+      case 'mobile_money':
         return <CreditCard className="h-4 w-4 text-orange-600" />;
-      case 'Cheque':
+      case 'check':
         return <CreditCard className="h-4 w-4 text-purple-600" />;
+      case 'credit_card':
+        return <CreditCard className="h-4 w-4 text-indigo-600" />;
       default:
         return <CreditCard className="h-4 w-4 text-gray-600" />;
     }
@@ -77,16 +90,17 @@ export default function Payments() {
 
   const getPaymentMethodBadge = (method) => {
     const variants = {
-      'Cash': 'bg-green-100 text-green-800 border-green-200',
-      'Bank Transfer': 'bg-blue-100 text-blue-800 border-blue-200',
-      'MPesa': 'bg-orange-100 text-orange-800 border-orange-200',
-      'Cheque': 'bg-purple-100 text-purple-800 border-purple-200'
+      cash: 'bg-green-100 text-green-800 border-green-200',
+      bank_transfer: 'bg-blue-100 text-blue-800 border-blue-200',
+      mobile_money: 'bg-orange-100 text-orange-800 border-orange-200',
+      check: 'bg-purple-100 text-purple-800 border-purple-200',
+      credit_card: 'bg-indigo-100 text-indigo-800 border-indigo-200'
     };
     
     return (
-      <Badge variant="outline" className={variants[method] || 'bg-gray-100 text-gray-800 border-gray-200'}>
+      <Badge variant="outline" className={variants[method?.toLowerCase()] || 'bg-gray-100 text-gray-800 border-gray-200'}>
         {getPaymentMethodIcon(method)}
-        <span className="ml-2">{method}</span>
+        <span className="ml-2">{formatPaymentMethod(method)}</span>
       </Badge>
     );
   };
@@ -184,7 +198,7 @@ export default function Payments() {
           <CardContent className="p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-indigo-100 text-sm font-medium">Total Amount</p>
+                <p className="text-indigo-100 text-sm font-medium">Page Total</p>
                 <p className="text-lg font-bold">
                   {formatCurrency(list.reduce((sum, p) => sum + parseFloat(p.amount), 0))}
                 </p>
@@ -294,7 +308,11 @@ export default function Payments() {
                               )}
                             </DropdownMenuItem>
                             <DropdownMenuItem 
-                              onClick={() => dispatch(deletePayment(payment.id))}
+                              onClick={() => {
+                                if (window.confirm('Are you sure you want to delete this payment?')) {
+                                  dispatch(deletePayment(payment.id));
+                                }
+                              }}
                               className="text-red-600 focus:text-red-600"
                             >
                               <Trash2 className="h-4 w-4 mr-2" />

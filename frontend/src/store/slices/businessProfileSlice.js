@@ -34,18 +34,18 @@ export const createBusinessProfile = createAsyncThunk(
         });
       }
       
-      // Add logo data if a new file was selected
-      if (profileData.company_logo) {
+      // Add logo data only if a new File was selected
+      if (profileData.company_logo instanceof File) {
         formData.append('company_logo', profileData.company_logo);
-        formData.append('company_logo_type', profileData.company_logo_type);
-        formData.append('company_logo_name', profileData.company_logo_name);
+        if (profileData.company_logo_type) {
+          formData.append('company_logo_type', profileData.company_logo_type);
+        }
+        if (profileData.company_logo_name) {
+          formData.append('company_logo_name', profileData.company_logo_name);
+        }
       }
       
-      const response = await api.post('/business-profile', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      });
+      const response = await api.post('/business-profile', formData);
       return response.data;
     } catch (error) {
       return rejectWithValue(error.response?.data?.message || 'Failed to create business profile');
@@ -75,23 +75,18 @@ export const updateBusinessProfile = createAsyncThunk(
         });
       }
       
-      // Add logo data if a new file was selected
-      if (profileData.company_logo) {
+      // Add logo data only if a new File was selected
+      if (profileData.company_logo instanceof File) {
         formData.append('company_logo', profileData.company_logo);
-        formData.append('company_logo_type', profileData.company_logo_type);
-        formData.append('company_logo_name', profileData.company_logo_name);
+        if (profileData.company_logo_type) {
+          formData.append('company_logo_type', profileData.company_logo_type);
+        }
+        if (profileData.company_logo_name) {
+          formData.append('company_logo_name', profileData.company_logo_name);
+        }
       }
       
-      console.log('FormData entries:');
-      for (let [key, value] of formData.entries()) {
-        console.log(key, value);
-      }
-      
-      const response = await api.put('/business-profile', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      });
+      const response = await api.put('/business-profile', formData);
       
       console.log('Update response:', response.data);
       return response.data;

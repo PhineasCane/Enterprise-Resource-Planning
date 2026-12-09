@@ -11,14 +11,14 @@ router.use(protect);
 // only certain roles can download
 router.get(
   "/invoice/:id",
-  restrictTo("Admin", "Manager", "User"),
+  restrictTo("Admin", "Manager", "Staff"),
   pdfController.getInvoicePDF
 );
 
 // Generate PDF from form data
 router.post(
   "/generate-invoice",
-  restrictTo("Admin", "Manager", "User"),
+  restrictTo("Admin", "Manager", "Staff"),
   pdfController.generateInvoiceFromData
 );
 

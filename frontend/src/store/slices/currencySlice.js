@@ -37,12 +37,15 @@ const currencySlice = createSlice({
         state.currencyList = action.payload.currencyList;
         state.rates = action.payload.rates;
 
-        // Automatically set the default symbol (from KES in backend)
-        const defaultCurrencyData = action.payload.currencyList.find(
-          (c) => c.code === action.payload.defaultCurrency
-        );
-        if (defaultCurrencyData) {
-          state.selectedSymbol = defaultCurrencyData.symbol;
+        // Only set default symbol if user hasn't already persisted a preference
+        const savedSymbol = localStorage.getItem("dashboard_currency");
+        if (!savedSymbol) {
+          const defaultCurrencyData = action.payload.currencyList?.find(
+            (c) => c.code === action.payload.defaultCurrency
+          );
+          if (defaultCurrencyData) {
+            state.selectedSymbol = defaultCurrencyData.symbol;
+          }
         }
       })
       .addCase(fetchCurrencies.rejected, (state, action) => {

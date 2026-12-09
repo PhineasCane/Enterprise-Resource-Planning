@@ -1,3 +1,4 @@
+const { Op } = require("sequelize");
 const { Setting } = require("../models");
 const { getPagination, getPagingData } = require("../utils/pagination");
 
@@ -5,7 +6,7 @@ const { getPagination, getPagingData } = require("../utils/pagination");
 exports.fetchSettings = async (req, res) => {
   const { page = 1, pageSize = 10, search = "" } = req.query;
   const where = search
-    ? { key: { [Setting.sequelize.Op.iLike]: `%${search}%` } }
+    ? { key: { [Op.iLike]: `%${search}%` } }
     : {};
   const { limit, offset } = getPagination(page, pageSize);
   const data = await Setting.findAndCountAll({

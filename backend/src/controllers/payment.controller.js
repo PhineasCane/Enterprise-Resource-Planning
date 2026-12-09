@@ -1,19 +1,22 @@
-const { Payment, Invoice, Customer } = require("../models");
+const { Op } = require("sequelize");
+const { Payment, Invoice, Customer, sequelize } = require("../models");
 const { getPagination, getPagingData } = require("../utils/pagination");
+const { clearDashboardCache } = require("./dashboard.controller");
 
 // GET /api/payments
 exports.fetchPayments = async (req, res) => {
   const { page = 1, pageSize = 10, search = "" } = req.query;
   const { limit, offset } = getPagination(page, pageSize);
+  const trimmedSearch = String(search || "").trim();
 
   // Build search conditions
   let where = {};
-  if (search) {
+  if (trimmedSearch) {
     where = {
-      [Payment.sequelize.Op.or]: [
-        { method: { [Payment.sequelize.Op.iLike]: `%${search}%` } },
-        { '$Invoice.Customer.name$': { [Payment.sequelize.Op.iLike]: `%${search}%` } },
-        { '$Invoice.Customer.email$': { [Payment.sequelize.Op.iLike]: `%${search}%` } }
+      [Op.or]: [
+        { method: { [Op.iLike]: `%${trimmedSearch}%` } },
+        { '$Invoice.Customer.name$': { [Op.iLike]: `%${trimmedSearch}%` } },
+        { '$Invoice.Customer.email$': { [Op.iLike]: `%${trimmedSearch}%` } }
       ]
     };
   }
@@ -22,6 +25,7 @@ exports.fetchPayments = async (req, res) => {
     where,
     limit,
     offset,
+    subQuery: false,
     order: [["date", "DESC"]],
     include: [
       { 
@@ -79,60 +83,77 @@ exports.getPayment = async (req, res) => {
 };
 
 // Helper function to sync invoice payment status and paidAmount
-const syncInvoicePaymentStatus = async (invoiceId) => {
+const syncInvoicePaymentStatus = async (invoiceId, options = {}) => {
   if (!invoiceId) return;
-  try {
-    const invoice = await Invoice.findByPk(invoiceId);
-    if (!invoice) return;
+  const { transaction } = options;
+  const invoice = await Invoice.findByPk(invoiceId, { transaction });
+  if (!invoice) return;
 
-    const totalPaid = await Payment.sum("amount", { where: { invoiceId } }) || 0;
-    const invoiceTotal = parseFloat(invoice.total) || 0;
+  const totalPaid = (await Payment.sum("amount", { where: { invoiceId }, transaction })) || 0;
+  const invoiceTotal = parseFloat(invoice.total) || 0;
 
-    let newStatus = invoice.status;
-    if (newStatus !== "cancelled") {
-      if (totalPaid >= invoiceTotal && invoiceTotal > 0) {
-        newStatus = "paid";
-      } else if (totalPaid > 0) {
-        newStatus = "pending";
-      } else if (invoice.status === "paid") {
-        newStatus = "pending";
-      }
+  let newStatus = invoice.status;
+  if (newStatus !== "cancelled") {
+    if (totalPaid >= invoiceTotal && invoiceTotal > 0) {
+      newStatus = "paid";
+    } else if (totalPaid > 0) {
+      newStatus = "pending";
+    } else if (invoice.status === "paid") {
+      newStatus = "pending";
     }
-
-    await invoice.update({
-      paidAmount: totalPaid,
-      status: newStatus
-    });
-  } catch (err) {
-    console.error(`Failed to sync invoice ${invoiceId} payment status:`, err);
   }
+
+  await invoice.update(
+    {
+      paidAmount: totalPaid,
+      status: newStatus,
+    },
+    { transaction }
+  );
+};
+
+const pickPaymentFields = (body = {}) => {
+  const allowed = ["invoiceId", "customerId", "amount", "method", "reference", "notes", "date"];
+  const result = {};
+  for (const key of allowed) {
+    if (body[key] !== undefined) {
+      result[key] = body[key];
+    }
+  }
+  return result;
 };
 
 // POST /api/payments
 exports.createPayment = async (req, res) => {
+  const transaction = await sequelize.transaction();
   try {
-    const payment = await Payment.create(req.body);
-    
+    const payload = pickPaymentFields(req.body);
+    const payment = await Payment.create(payload, { transaction });
+
     // Sync invoice paidAmount and status
     if (payment.invoiceId) {
-      await syncInvoicePaymentStatus(payment.invoiceId);
+      await syncInvoicePaymentStatus(payment.invoiceId, { transaction });
     }
 
     // Fetch the created payment with customer information
     const createdPayment = await Payment.findByPk(payment.id, {
       include: [
-        { 
-          model: Invoice, 
+        {
+          model: Invoice,
           as: "Invoice",
-          attributes: ["id", "total", "number", "status", "paidAmount"], 
-          include: [{ 
-            model: Customer, 
+          attributes: ["id", "total", "number", "status", "paidAmount"],
+          include: [{
+            model: Customer,
             as: "Customer",
-            attributes: ["id", "name", "email", "phone"] 
-          }] 
+            attributes: ["id", "name", "email", "phone"]
+          }]
         }
       ],
+      transaction
     });
+
+    await transaction.commit();
+    clearDashboardCache();
 
     const transformedPayment = {
       ...createdPayment.toJSON(),
@@ -141,6 +162,7 @@ exports.createPayment = async (req, res) => {
 
     res.status(201).json(transformedPayment);
   } catch (error) {
+    await transaction.rollback();
     console.error("Error creating payment:", error);
     res.status(500).json({ message: "Error creating payment", error: error.message });
   }
@@ -148,39 +170,45 @@ exports.createPayment = async (req, res) => {
 
 // PUT /api/payments/:id
 exports.updatePayment = async (req, res) => {
+  const transaction = await sequelize.transaction();
   try {
     const { id } = req.params;
-    const payment = await Payment.findByPk(id);
+    const payment = await Payment.findByPk(id, { transaction });
     if (!payment) {
+      await transaction.rollback();
       return res.status(404).json({ message: "Payment not found" });
     }
 
     const oldInvoiceId = payment.invoiceId;
-    await payment.update(req.body);
-    
+    await payment.update(pickPaymentFields(req.body), { transaction });
+
     // Sync invoice paidAmount and status for old and new invoice if changed
     if (payment.invoiceId) {
-      await syncInvoicePaymentStatus(payment.invoiceId);
+      await syncInvoicePaymentStatus(payment.invoiceId, { transaction });
     }
     if (oldInvoiceId && oldInvoiceId !== payment.invoiceId) {
-      await syncInvoicePaymentStatus(oldInvoiceId);
+      await syncInvoicePaymentStatus(oldInvoiceId, { transaction });
     }
 
     // Fetch the updated payment with customer information
     const updatedPayment = await Payment.findByPk(id, {
       include: [
-        { 
-          model: Invoice, 
+        {
+          model: Invoice,
           as: "Invoice",
-          attributes: ["id", "total", "number", "status", "paidAmount"], 
-          include: [{ 
-            model: Customer, 
+          attributes: ["id", "total", "number", "status", "paidAmount"],
+          include: [{
+            model: Customer,
             as: "Customer",
-            attributes: ["id", "name", "email", "phone"] 
-          }] 
+            attributes: ["id", "name", "email", "phone"]
+          }]
         }
       ],
+      transaction
     });
+
+    await transaction.commit();
+    clearDashboardCache();
 
     const transformedPayment = {
       ...updatedPayment.toJSON(),
@@ -189,6 +217,7 @@ exports.updatePayment = async (req, res) => {
 
     res.json(transformedPayment);
   } catch (error) {
+    await transaction.rollback();
     console.error("Error updating payment:", error);
     res.status(500).json({ message: "Error updating payment", error: error.message });
   }
@@ -196,25 +225,31 @@ exports.updatePayment = async (req, res) => {
 
 // DELETE /api/payments/:id
 exports.deletePayment = async (req, res) => {
+  const transaction = await sequelize.transaction();
   try {
     const { id } = req.params;
-    const payment = await Payment.findByPk(id);
+    const payment = await Payment.findByPk(id, { transaction });
     if (!payment) {
+      await transaction.rollback();
       return res.status(404).json({ message: "Payment not found" });
     }
 
     const invoiceId = payment.invoiceId;
-    const deleted = await Payment.destroy({ where: { id } });
+    const deleted = await Payment.destroy({ where: { id }, transaction });
     if (!deleted) {
+      await transaction.rollback();
       return res.status(404).json({ message: "Payment not found" });
     }
 
     if (invoiceId) {
-      await syncInvoicePaymentStatus(invoiceId);
+      await syncInvoicePaymentStatus(invoiceId, { transaction });
     }
 
+    await transaction.commit();
+    clearDashboardCache();
     res.status(204).send();
   } catch (error) {
+    await transaction.rollback();
     console.error("Error deleting payment:", error);
     res.status(500).json({ message: "Error deleting payment", error: error.message });
   }

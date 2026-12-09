@@ -31,6 +31,7 @@ export default function Inventory() {
   const loading = status === "loading";
 
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [formType, setFormType] = useState("in");
   const [search, setSearch] = useState("");
   const [selectedInventory, setSelectedInventory] = useState(null);
 
@@ -39,8 +40,9 @@ export default function Inventory() {
     dispatch(fetchInventoryMovements());
   }, [dispatch]);
 
-  const handleOpenForm = (inventory = null) => {
+  const handleOpenForm = (inventory = null, type = "in") => {
     setSelectedInventory(inventory);
+    setFormType(type);
     setIsFormOpen(true);
   };
 
@@ -260,7 +262,7 @@ export default function Inventory() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => handleOpenForm(item)}
+                            onClick={() => handleOpenForm(item, "in")}
                             className="flex items-center gap-1"
                           >
                             <TrendingUp className="h-3 w-3" />
@@ -269,7 +271,7 @@ export default function Inventory() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => handleOpenForm(item)}
+                            onClick={() => handleOpenForm(item, "out")}
                             className="flex items-center gap-1"
                           >
                             <TrendingDown className="h-3 w-3" />
@@ -300,6 +302,7 @@ export default function Inventory() {
         isOpen={isFormOpen}
         onClose={handleCloseForm}
         inventory={selectedInventory}
+        initialType={formType}
         onSuccess={handleSuccess}
       />
     </div>

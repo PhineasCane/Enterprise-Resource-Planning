@@ -6,7 +6,7 @@ const { JWT_SECRET, JWT_EXPIRES_IN } = require("../config");
 // POST /api/auth/register
 exports.register = async (req, res) => {
   try {
-    const { name, email, password, role = "Staff" } = req.body;
+    const { name, email, password } = req.body;
     
     // Validate required fields
     if (!name || !email || !password) {
@@ -15,13 +15,8 @@ exports.register = async (req, res) => {
       });
     }
 
-    // Validate role
-    const validRoles = ['Admin', 'Manager', 'Staff'];
-    if (role && !validRoles.includes(role)) {
-      return res.status(400).json({ 
-        message: "Invalid role. Must be one of: Admin, Manager, Staff" 
-      });
-    }
+    // Public registration always assigns Staff role to prevent privilege escalation
+    const role = "Staff";
 
     // Check if user already exists
     const exists = await User.findOne({ where: { email } });

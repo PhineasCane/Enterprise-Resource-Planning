@@ -19,6 +19,25 @@ import {
 } from '../../store/slices/businessProfileSlice';
 import { Upload, X, Image as ImageIcon } from 'lucide-react';
 
+const bufferToDataUrl = (logo, mimeType) => {
+  if (!logo) return null;
+  if (typeof logo === 'string') {
+    return logo.startsWith('data:') ? logo : `data:${mimeType || 'image/png'};base64,${logo}`;
+  }
+  const bytes = logo?.data
+    ? new Uint8Array(logo.data)
+    : logo instanceof ArrayBuffer || ArrayBuffer.isView(logo)
+    ? new Uint8Array(logo.buffer || logo)
+    : null;
+  if (!bytes || bytes.length === 0) return null;
+  let binary = '';
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return `data:${mimeType || 'image/png'};base64,${btoa(binary)}`;
+};
+
 const BusinessProfileForm = () => {
   const dispatch = useDispatch();
   const profile = useSelector(selectBusinessProfile);
@@ -63,7 +82,7 @@ const BusinessProfileForm = () => {
         ...prev,
         name: profile.name || '',
         company_logo: profile.company_logo || null,
-        logoPreview: profile.company_logo ? `data:${profile.logo_type};base64,${btoa(String.fromCharCode(...new Uint8Array(profile.company_logo)))}` : null,
+        logoPreview: bufferToDataUrl(profile.company_logo, profile.logo_type),
         settings: {
           company_name: profile.company_name || profile.name || '',
           company_address: profile.company_address || '',
@@ -181,8 +200,8 @@ const BusinessProfileForm = () => {
         }
       };
 
-      // Add logo data if a new file was selected
-      if (formData.settings.company_logo) {
+      // Add logo data only if a new File was selected
+      if (formData.settings.company_logo instanceof File) {
         submitData.company_logo = formData.settings.company_logo;
         submitData.company_logo_type = formData.settings.logo_type;
         submitData.company_logo_name = formData.settings.logo_name;
@@ -211,7 +230,7 @@ const BusinessProfileForm = () => {
       setFormData({
         name: profile.name || profile.company_name || '',
         company_logo: profile.company_logo || null,
-        logoPreview: profile.company_logo ? `data:${profile.logo_type};base64,${btoa(String.fromCharCode(...new Uint8Array(profile.company_logo)))}` : null,
+        logoPreview: bufferToDataUrl(profile.company_logo, profile.logo_type),
         settings: {
           company_name: profile.company_name || profile.name || '',
           company_address: profile.company_address || '',

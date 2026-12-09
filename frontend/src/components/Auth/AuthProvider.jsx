@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { getCurrentUser, logout, setUser } from '../../store/slices/authSlice';
+import { logout, setUser } from '../../store/slices/authSlice';
 import { useQuery } from '@tanstack/react-query';
 import api from '../../services/api';
 
@@ -17,7 +17,7 @@ const AuthProvider = ({ children }) => {
     }
   })();
 
-  const { data } = useQuery({
+  const { data, isError, error } = useQuery({
     queryKey: ['auth', 'me', token],
     queryFn: async () => {
       if (!token) return null;
@@ -30,13 +30,23 @@ const AuthProvider = ({ children }) => {
     gcTime: 30 * 60 * 1000,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
+    retry: false,
   });
 
   useEffect(() => {
-    if (data && data !== user) {
+    if (data && data.id !== user?.id) {
       dispatch(setUser(data));
     }
   }, [data, user, dispatch]);
+
+  useEffect(() => {
+    if (isError && token) {
+      const statusCode = error?.response?.status;
+      if (statusCode === 401 || statusCode === 403 || statusCode === 404) {
+        dispatch(logout());
+      }
+    }
+  }, [isError, error, token, dispatch]);
 
   // Show loading state while fetching user data
   if (token && !cachedUser && status === 'loading') {

@@ -6,6 +6,7 @@ const {
   Customer,
   Product,
   Inventory,
+  BusinessProfile,
   sequelize,
 } = require("../models");
 const { Op } = require("sequelize");
@@ -13,6 +14,142 @@ const { ensureNumeric } = require("../utils/formatter");
 
 // Simple in-memory cache for dashboard data
 const dashboardCache = new Map();
+
+exports.clearDashboardCache = () => {
+  dashboardCache.clear();
+};
+
+const getCurrencyLabel = async () => {
+  try {
+    const profile = await BusinessProfile.findOne({ attributes: ["currency"] });
+    return profile?.currency || "KSh";
+  } catch {
+    return "KSh";
+  }
+};
+
+const buildDateFilter = (timeFilter, startDate, endDate, dateField = "date") => {
+  if (timeFilter === "total") return {};
+  const startDateStr = startDate.toISOString().split("T")[0];
+  const endDateStr = endDate.toISOString().split("T")[0];
+  return {
+    [Op.or]: [
+      { [dateField]: { [Op.between]: [startDateStr, endDateStr] } },
+      {
+        [dateField]: null,
+        createdAt: { [Op.between]: [startDate, endDate] },
+      },
+    ],
+  };
+};
+
+const buildChartData = async (timeFilter, startDate, endDate) => {
+  const startDateStr = startDate.toISOString().split("T")[0];
+  const endDateStr = endDate.toISOString().split("T")[0];
+
+  if (timeFilter === "day") {
+    const dailyRevenue = await safeSum(Payment, "amount", {
+      where: buildDateFilter(timeFilter, startDate, endDate),
+    });
+    return [{ date: formatDateNicely(startDate), revenue: dailyRevenue }];
+  }
+
+  if (timeFilter === "week") {
+    const payments = await Payment.findAll({
+      attributes: ["amount", "date", "createdAt"],
+      where: buildDateFilter(timeFilter, startDate, endDate),
+      raw: true,
+    });
+    const dayMap = new Map();
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(startDate);
+      d.setDate(startDate.getDate() + i);
+      const key = d.toISOString().split("T")[0];
+      dayMap.set(key, 0);
+      days.push({
+        key,
+        label: d.toLocaleDateString("en-US", { weekday: "short" }),
+      });
+    }
+    for (const p of payments) {
+      const key = (p.date || new Date(p.createdAt).toISOString().split("T")[0]);
+      if (dayMap.has(key)) {
+        dayMap.set(key, dayMap.get(key) + (parseFloat(p.amount) || 0));
+      }
+    }
+    return days.map(({ key, label }) => ({ date: label, revenue: dayMap.get(key) || 0 }));
+  }
+
+  if (timeFilter === "month") {
+    const payments = await Payment.findAll({
+      attributes: ["amount", "date", "createdAt"],
+      where: buildDateFilter(timeFilter, startDate, endDate),
+      raw: true,
+    });
+    const weeks = [0, 0, 0, 0, 0];
+    for (const p of payments) {
+      const d = new Date(p.date || p.createdAt);
+      const weekIdx = Math.min(4, Math.floor((d.getUTCDate() - 1) / 7));
+      weeks[weekIdx] += parseFloat(p.amount) || 0;
+    }
+    const maxWeek = Math.min(5, Math.ceil(new Date(endDate).getDate() / 7));
+    return Array.from({ length: Math.max(4, maxWeek) }, (_, idx) => ({
+      date: `Week ${idx + 1}`,
+      revenue: weeks[idx] || 0,
+    }));
+  }
+
+  if (timeFilter === "year") {
+    const payments = await Payment.findAll({
+      attributes: ["amount", "date", "createdAt"],
+      where: {
+        [Op.or]: [
+          { date: { [Op.between]: [startDateStr, endDateStr] } },
+          { date: null, createdAt: { [Op.between]: [startDate, endDate] } },
+        ],
+      },
+      raw: true,
+    });
+    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const monthTotals = new Array(12).fill(0);
+    for (const p of payments) {
+      const d = new Date(p.date || p.createdAt);
+      const monthIdx = d.getUTCMonth();
+      if (monthIdx >= 0 && monthIdx < 12) {
+        monthTotals[monthIdx] += parseFloat(p.amount) || 0;
+      }
+    }
+    return monthNames.map((monthName, index) => ({
+      date: monthName,
+      revenue: monthTotals[index] || 0,
+    }));
+  }
+
+  // total
+  const payments = await Payment.findAll({
+    attributes: ["amount", "date", "createdAt"],
+    raw: true,
+  });
+  const yearMap = new Map();
+  for (const p of payments) {
+    const y = new Date(p.date || p.createdAt).getUTCFullYear();
+    if (!Number.isNaN(y)) {
+      yearMap.set(y, (yearMap.get(y) || 0) + (parseFloat(p.amount) || 0));
+    }
+  }
+  const years = Array.from(yearMap.keys()).sort((a, b) => a - b);
+  const maxYear = new Date().getFullYear();
+  const minYear = years.length > 0 ? years[0] : maxYear - 2;
+  const chartData = [];
+  for (let year = minYear; year <= maxYear; year++) {
+    chartData.push({
+      date: year.toString(),
+      revenue: yearMap.get(year) || 0,
+    });
+  }
+  return chartData;
+};
 
 // Helper function to get date range based on time filter
 const getDateRange = (timeFilter) => {
@@ -127,37 +264,7 @@ exports.getBasicStats = async (req, res) => {
       endDateLocal: endDate.toLocaleString()
     });
 
-    // Debug: Check all invoices in date range
-    const debugInvoices = await Invoice.findAll({
-      attributes: ['id', 'status', 'createdAt'],
-      where: { createdAt: { [Op.between]: [startDate, endDate] } },
-      order: [['createdAt', 'DESC']]
-    });
-    console.log('🔍 Debug: Invoices in date range:', debugInvoices.length, 'invoices');
-    if (debugInvoices.length > 0) {
-      console.log('🔍 Sample invoice:', {
-        id: debugInvoices[0].id,
-        status: debugInvoices[0].status,
-        createdAt: debugInvoices[0].createdAt
-      });
-    }
-
-    // Debug: Check all unique status values in the database
-    const allStatuses = await Invoice.findAll({
-      attributes: ['status'],
-      group: ['status']
-    });
-    console.log('🔍 All unique invoice statuses in database:', allStatuses.map(s => s.status));
-
-    const startDateStr = startDate.toISOString().split('T')[0];
-    const endDateStr = endDate.toISOString().split('T')[0];
-
-    const dateFilter = timeFilter === 'total' ? {} : {
-      [Op.or]: [
-        { date: { [Op.between]: [startDateStr, endDateStr] } },
-        { createdAt: { [Op.between]: [startDate, endDate] } }
-      ]
-    };
+    const dateFilter = buildDateFilter(timeFilter, startDate, endDate);
 
     const customerDateFilter = timeFilter === 'total' ? {} : {
       createdAt: { [Op.between]: [startDate, endDate] }
@@ -248,9 +355,6 @@ exports.getDetailedStats = async (req, res) => {
     console.log('Detailed stats request received:', req.query);
     const { timeFilter = 'month' } = req.query;
     const { startDate, endDate } = getDateRange(timeFilter);
-    const startDateStr = startDate.toISOString().split('T')[0];
-    const endDateStr = endDate.toISOString().split('T')[0];
-
     // Check cache first
     const cacheKey = `detailed:${timeFilter}`;
     if (dashboardCache.has(cacheKey)) {
@@ -260,12 +364,8 @@ exports.getDetailedStats = async (req, res) => {
       }
     }
 
-    const dateFilter = timeFilter === 'total' ? {} : {
-      [Op.or]: [
-        { date: { [Op.between]: [startDateStr, endDateStr] } },
-        { createdAt: { [Op.between]: [startDate, endDate] } }
-      ]
-    };
+    const dateFilter = buildDateFilter(timeFilter, startDate, endDate);
+    const currencyLabel = await getCurrencyLabel();
 
     // 1. Recent invoices
     const recentInvoices = await Invoice.findAll({
@@ -401,7 +501,7 @@ exports.getDetailedStats = async (req, res) => {
       ...recentInvoices.map((i) => ({
         type: 'invoice',
         id: i.id,
-        text: `Invoice #${i.number || i.id} ${i.status} - KSh ${(parseFloat(i.total) || 0).toLocaleString()}`,
+        text: `Invoice #${i.number || i.id} ${i.status} - ${currencyLabel} ${(parseFloat(i.total) || 0).toLocaleString()}`,
         customer: i.Customer?.name,
         date: i.createdAt,
         status: i.status
@@ -409,7 +509,7 @@ exports.getDetailedStats = async (req, res) => {
       ...recentPayments.map((p) => ({
         type: 'payment',
         id: p.id,
-        text: `Payment #${p.id} KSh ${(parseFloat(p.amount) || 0).toLocaleString()} received`,
+        text: `Payment #${p.id} ${currencyLabel} ${(parseFloat(p.amount) || 0).toLocaleString()} received`,
         method: p.method,
         date: p.createdAt,
         amount: p.amount
@@ -424,175 +524,13 @@ exports.getDetailedStats = async (req, res) => {
     ].sort((a, b) => new Date(b.date) - new Date(a.date))
     .slice(0, 10);
 
-    // Simplified chart data generation
+    // Chart data generation consistent with basic stats
     let chartData = [];
     try {
-      if (timeFilter === 'day') {
-        // For day view, just get the sum for the day, not hourly
-        const dailyRevenue = await safeSum(Payment, "amount", {
-          where: { createdAt: { [Op.between]: [startDate, endDate] } }
-        });
-        chartData = [{
-          date: formatDateNicely(startDate),
-          revenue: dailyRevenue
-        }];
-      } else if (timeFilter === 'week') {
-        // For week, get 7 daily sums with a single query using PostgreSQL DATE_TRUNC
-        const dailySums = await Payment.findAll({
-          attributes: [
-            [sequelize.fn('DATE_TRUNC', sequelize.literal("'day'"), sequelize.col('createdAt')), 'date'],
-            [sequelize.fn('SUM', sequelize.col('amount')), 'dailyRevenue']
-          ],
-                where: {
-            createdAt: { [Op.between]: [startDate, endDate] }
-          },
-          group: [sequelize.fn('DATE_TRUNC', sequelize.literal("'day'"), sequelize.col('createdAt'))],
-          order: [[sequelize.fn('DATE_TRUNC', sequelize.literal("'day'"), sequelize.col('createdAt')), 'ASC']]
-        });
-        
-        chartData = dailySums.map(item => ({
-          date: new Date(item.dataValues.date).toLocaleDateString('en-US', { weekday: 'short' }),
-          revenue: parseFloat(item.dataValues.dailyRevenue) || 0
-        }));
-      } else if (timeFilter === 'month') {
-        // For month, get weekly sums using PostgreSQL EXTRACT
-        const weeklySums = await Payment.findAll({
-          attributes: [
-            [sequelize.fn('EXTRACT', sequelize.literal("'week' FROM \"createdAt\"")), 'week'],
-            [sequelize.fn('SUM', sequelize.col('amount')), 'weeklyRevenue']
-          ],
-                where: {
-            createdAt: { [Op.between]: [startDate, endDate] }
-          },
-          group: [sequelize.fn('EXTRACT', sequelize.literal("'week' FROM \"createdAt\""))],
-          order: [[sequelize.fn('EXTRACT', sequelize.literal("'week' FROM \"createdAt\"")), 'ASC']]
-        });
-        
-        chartData = weeklySums.map(item => ({
-          date: `Week ${item.dataValues.week}`,
-          revenue: parseFloat(item.dataValues.weeklyRevenue) || 0
-        }));
-      } else if (timeFilter === 'year') {
-        // For year, get monthly sums using PostgreSQL EXTRACT
-        const monthlySums = await Payment.findAll({
-          attributes: [
-            [sequelize.fn('EXTRACT', sequelize.literal("'month' FROM \"createdAt\"")), 'month'],
-            [sequelize.fn('SUM', sequelize.col('amount')), 'monthlyRevenue']
-          ],
-          where: {
-            createdAt: { [Op.between]: [startDate, endDate] }
-          },
-          group: [sequelize.fn('EXTRACT', sequelize.literal("'month' FROM \"createdAt\""))],
-          order: [[sequelize.fn('EXTRACT', sequelize.literal("'month' FROM \"createdAt\"")), 'ASC']]
-        });
-        
-        // Create complete year data with all 12 months
-        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        const monthDataMap = new Map();
-        
-        // Fill in existing data
-        monthlySums.forEach(item => {
-          monthDataMap.set(Math.floor(item.dataValues.month), parseFloat(item.dataValues.monthlyRevenue) || 0);
-        });
-        
-        // Create complete year data
-        chartData = monthNames.map((monthName, index) => ({
-          date: monthName,
-          revenue: monthDataMap.get(index + 1) || 0
-        }));
-      } else if (timeFilter === 'total') {
-        // For total, get yearly sums and fill in missing years
-        const yearlySums = await Payment.findAll({
-          attributes: [
-            [sequelize.fn('EXTRACT', sequelize.literal("'year' FROM \"createdAt\"")), 'year'],
-            [sequelize.fn('SUM', sequelize.col('amount')), 'yearlyRevenue']
-          ],
-          group: [sequelize.fn('EXTRACT', sequelize.literal("'year' FROM \"createdAt\""))],
-          order: [[sequelize.fn('EXTRACT', sequelize.literal("'year' FROM \"createdAt\"")), 'ASC']]
-        });
-        
-        // For total filter, dynamically show ALL years from earliest payment to current year
-        const years = yearlySums.map(item => Math.floor(item.dataValues.year)).sort((a, b) => a - b);
-        const minYear = years.length > 0 ? years[0] : new Date().getFullYear() - 2; // Fallback to 2 years back if no data
-        const maxYear = new Date().getFullYear(); // Always include current year
-        
-        // Create complete year data with ALL years in range (dynamic growth)
-        const yearDataMap = new Map();
-        yearlySums.forEach(item => {
-          yearDataMap.set(Math.floor(item.dataValues.year), parseFloat(item.dataValues.yearlyRevenue) || 0);
-        });
-        
-        chartData = [];
-        for (let year = minYear; year <= maxYear; year++) {
-          chartData.push({
-            date: year.toString(),
-            revenue: yearDataMap.get(year) || 0
-          });
-        }
-        console.log('📊 Total filter - Dynamic years range:', minYear, 'to', maxYear, 'Chart data:', chartData);
-      }
-      console.log('📊 Chart data generated:', chartData.length, 'points');
-      
-      // If chart data is empty, create fallback data
-      if (chartData.length === 0) {
-        console.log('⚠️  Chart data is empty, creating fallback data');
-        if (timeFilter === 'month') {
-          chartData = [
-            { date: 'Week 1', revenue: 0 },
-            { date: 'Week 2', revenue: 0 },
-            { date: 'Week 3', revenue: 0 },
-            { date: 'Week 4', revenue: 0 }
-          ];
-        } else if (timeFilter === 'week') {
-          chartData = [
-            { date: 'Mon', revenue: 0 },
-            { date: 'Tue', revenue: 0 },
-            { date: 'Wed', revenue: 0 },
-            { date: 'Thu', revenue: 0 },
-            { date: 'Fri', revenue: 0 },
-            { date: 'Sat', revenue: 0 },
-            { date: 'Sun', revenue: 0 }
-          ];
-        } else if (timeFilter === 'year') {
-          chartData = [
-            { date: 'Jan', revenue: 0 },
-            { date: 'Feb', revenue: 0 },
-            { date: 'Mar', revenue: 0 },
-            { date: 'Apr', revenue: 0 },
-            { date: 'May', revenue: 0 },
-            { date: 'Jun', revenue: 0 },
-            { date: 'Jul', revenue: 0 },
-            { date: 'Aug', revenue: 0 },
-            { date: 'Sep', revenue: 0 },
-            { date: 'Oct', revenue: 0 },
-            { date: 'Nov', revenue: 0 },
-            { date: 'Dec', revenue: 0 }
-          ];
-        } else if (timeFilter === 'total') {
-          // Dynamic fallback - show more years for better historical context
-          const currentYear = new Date().getFullYear();
-          chartData = [];
-          // Show from 5 years back to current year for fallback
-          for (let year = currentYear - 4; year <= currentYear; year++) {
-            chartData.push({
-              date: year.toString(),
-              revenue: 0
-            });
-          }
-        } else {
-          chartData = [
-            { date: 'No Data', revenue: 0 }
-          ];
-        }
-        console.log('📈 Fallback chart data created:', chartData);
-      }
-      
-                } catch (error) {
+      chartData = await buildChartData(timeFilter, startDate, endDate);
+    } catch (error) {
       console.error('❌ Error calculating chart data:', error);
-      // Create fallback chart data
-      chartData = [
-        { date: 'Error', revenue: 0 }
-      ];
+      chartData = [{ date: 'Error', revenue: 0 }];
     }
 
     const response = {
@@ -644,6 +582,7 @@ exports.getStats = async (req, res) => {
     }
 
     const { startDate, endDate } = getDateRange(timeFilter);
+    const currencyLabel = await getCurrencyLabel();
 
     console.log('Date range:', { startDate, endDate });
     if (timeFilter === 'total') {
@@ -791,7 +730,7 @@ exports.getStats = async (req, res) => {
       ...recentInvoices.map((i) => ({
         type: 'invoice',
         id: i.id,
-        text: `Invoice #${i.id} ${i.status} - $${i.total}`,
+        text: `Invoice #${i.id} ${i.status} - ${currencyLabel} ${i.total}`,
         customer: i.Customer?.name,
         date: i.createdAt,
         status: i.status
@@ -799,7 +738,7 @@ exports.getStats = async (req, res) => {
       ...recentPayments.map((p) => ({
         type: 'payment',
         id: p.id,
-        text: `Payment #${p.id} $${p.amount} received`,
+        text: `Payment #${p.id} ${currencyLabel} ${p.amount} received`,
         method: p.method,
         date: p.createdAt,
         amount: p.amount
@@ -817,107 +756,7 @@ exports.getStats = async (req, res) => {
     // Simplified chart data generation (same as detailed endpoint)
     let chartData = [];
     try {
-      if (timeFilter === 'day') {
-        const dailyRevenue = await safeSum(Payment, "amount", {
-          where: { createdAt: { [Op.between]: [startDate, endDate] } }
-        });
-        chartData = [{
-          date: formatDateNicely(startDate),
-          revenue: dailyRevenue
-        }];
-      } else if (timeFilter === 'week') {
-        const dailySums = await Payment.findAll({
-          attributes: [
-            [sequelize.fn('DATE_TRUNC', sequelize.literal("'day'"), sequelize.col('createdAt')), 'date'],
-            [sequelize.fn('SUM', sequelize.col('amount')), 'dailyRevenue']
-          ],
-          where: {
-            createdAt: { [Op.between]: [startDate, endDate] }
-          },
-          group: [sequelize.fn('DATE_TRUNC', sequelize.literal("'day'"), sequelize.col('createdAt'))],
-          order: [[sequelize.fn('DATE_TRUNC', sequelize.literal("'day'"), sequelize.col('createdAt')), 'ASC']]
-        });
-        
-        chartData = dailySums.map(item => ({
-          date: new Date(item.dataValues.date).toLocaleDateString('en-US', { weekday: 'short' }),
-          revenue: parseFloat(item.dataValues.dailyRevenue) || 0
-        }));
-      } else if (timeFilter === 'month') {
-        const weeklySums = await Payment.findAll({
-          attributes: [
-            [sequelize.fn('EXTRACT', sequelize.literal("'week' FROM \"createdAt\"")), 'week'],
-            [sequelize.fn('SUM', sequelize.col('amount')), 'weeklyRevenue']
-          ],
-          where: {
-            createdAt: { [Op.between]: [startDate, endDate] }
-          },
-          group: [sequelize.fn('EXTRACT', sequelize.literal("'week' FROM \"createdAt\""))],
-          order: [[sequelize.fn('EXTRACT', sequelize.literal("'week' FROM \"createdAt\"")), 'ASC']]
-        });
-        
-        chartData = weeklySums.map(item => ({
-          date: `Week ${Math.floor(item.dataValues.week)}`,
-          revenue: parseFloat(item.dataValues.weeklyRevenue) || 0
-        }));
-      } else if (timeFilter === 'year') {
-        const monthlySums = await Payment.findAll({
-          attributes: [
-            [sequelize.fn('EXTRACT', sequelize.literal("'month' FROM \"createdAt\"")), 'month'],
-            [sequelize.fn('SUM', sequelize.col('amount')), 'monthlyRevenue']
-          ],
-          where: {
-            createdAt: { [Op.between]: [startDate, endDate] }
-          },
-          group: [sequelize.fn('EXTRACT', sequelize.literal("'month' FROM \"createdAt\""))],
-          order: [[sequelize.fn('EXTRACT', sequelize.literal("'month' FROM \"createdAt\"")), 'ASC']]
-        });
-        
-        // Create complete year data with all 12 months
-        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        const monthDataMap = new Map();
-        
-        // Fill in existing data
-        monthlySums.forEach(item => {
-          monthDataMap.set(Math.floor(item.dataValues.month), parseFloat(item.dataValues.monthlyRevenue) || 0);
-        });
-        
-        // Create complete year data
-        chartData = monthNames.map((monthName, index) => ({
-          date: monthName,
-          revenue: monthDataMap.get(index + 1) || 0
-        }));
-      } else if (timeFilter === 'total') {
-        // For total, get yearly sums and fill in missing years
-        const yearlySums = await Payment.findAll({
-          attributes: [
-            [sequelize.fn('EXTRACT', sequelize.literal("'year' FROM \"createdAt\"")), 'year'],
-            [sequelize.fn('SUM', sequelize.col('amount')), 'yearlyRevenue']
-          ],
-          group: [sequelize.fn('EXTRACT', sequelize.literal("'year' FROM \"createdAt\""))],
-          order: [[sequelize.fn('EXTRACT', sequelize.literal("'year' FROM \"createdAt\"")), 'ASC']]
-        });
-        
-        // For total filter, dynamically show ALL years from earliest payment to current year
-        const years = yearlySums.map(item => Math.floor(item.dataValues.year)).sort((a, b) => a - b);
-        const minYear = years.length > 0 ? years[0] : new Date().getFullYear() - 2; // Fallback to 2 years back if no data
-        const maxYear = new Date().getFullYear(); // Always include current year
-        
-        // Create complete year data with ALL years in range (dynamic growth)
-        const yearDataMap = new Map();
-        yearlySums.forEach(item => {
-          yearDataMap.set(Math.floor(item.dataValues.year), parseFloat(item.dataValues.yearlyRevenue) || 0);
-        });
-        
-        chartData = [];
-        for (let year = minYear; year <= maxYear; year++) {
-          chartData.push({
-            date: year.toString(),
-            revenue: yearDataMap.get(year) || 0
-          });
-        }
-        console.log('📊 Total filter - Dynamic years range:', minYear, 'to', maxYear, 'Chart data:', chartData);
-      }
-      console.log('Simplified chart data calculated successfully:', chartData.length, 'points');
+      chartData = await buildChartData(timeFilter, startDate, endDate);
     } catch (error) {
       console.error('Error calculating simplified chart data:', error);
       chartData = [];

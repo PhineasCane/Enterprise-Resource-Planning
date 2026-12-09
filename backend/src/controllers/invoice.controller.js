@@ -1,56 +1,44 @@
-const { Invoice, InvoiceItem, Product, Customer } = require("../models");
+const { Op } = require("sequelize");
+const { Invoice, InvoiceItem, Product, Customer, Payment, sequelize } = require("../models");
 const { getPagination, getPagingData } = require("../utils/pagination");
 const InventoryService = require("../services/inventory.service");
-
-// Helper function to calculate invoice totals
-const calculateInvoiceTotals = (items, taxRate = 0) => {
-  const subtotal = items.reduce((sum, item) => {
-    const itemTotal = parseFloat(item.quantity || 0) * parseFloat(item.pricePer || 0);
-    return sum + itemTotal;
-  }, 0);
-  
-  const taxAmount = subtotal * (parseFloat(taxRate || 0) / 100);
-  const total = subtotal + taxAmount;
-  
-  return { subtotal, taxAmount, total };
-};
+const { clearDashboardCache } = require("./dashboard.controller");
 
 // Helper function to generate next invoice number
-const generateNextInvoiceNumber = async () => {
+const generateNextInvoiceNumber = async (transaction) => {
   try {
-    const lastInvoice = await Invoice.findOne({
-      order: [['number', 'DESC']],
-      attributes: ['number']
+    const invoices = await Invoice.findAll({
+      attributes: ["number"],
+      transaction,
+      raw: true,
     });
-    
-    if (!lastInvoice) {
-      return 'INV-001';
+
+    let maxNum = 0;
+    for (const inv of invoices) {
+      const match = String(inv.number || "").match(/^INV-(\d+)$/i);
+      if (match) {
+        const parsed = parseInt(match[1], 10);
+        if (parsed > maxNum) maxNum = parsed;
+      }
     }
-    
-    const lastNumber = lastInvoice.number;
-    const match = lastNumber.match(/INV-(\d+)/);
-    
-    if (match) {
-      const nextNumber = parseInt(match[1]) + 1;
-      return `INV-${nextNumber.toString().padStart(3, '0')}`;
-    }
-    
-    return 'INV-001';
+
+    return `INV-${(maxNum + 1).toString().padStart(3, "0")}`;
   } catch (error) {
-    console.error('Error generating invoice number:', error);
-    return 'INV-001';
+    console.error("Error generating invoice number:", error);
+    return `INV-${Date.now()}`;
   }
 };
 
 // GET /api/invoices
 exports.fetchInvoices = async (req, res) => {
   const { page = 1, pageSize = 10, search = "" } = req.query;
-  const where = search
-    ? { 
-        [require("sequelize").Op.or]: [
-          { number: { [require("sequelize").Op.like]: `%${search}%` } },
-          { id: search }
-        ]
+  const trimmedSearch = String(search || "").trim();
+  const where = trimmedSearch
+    ? {
+        [Op.or]: [
+          { number: { [Op.iLike]: `%${trimmedSearch}%` } },
+          ...(/^\d+$/.test(trimmedSearch) ? [{ id: parseInt(trimmedSearch, 10) }] : []),
+        ],
       }
     : {};
   const { limit, offset } = getPagination(page, pageSize);
@@ -140,7 +128,7 @@ exports.getInvoice = async (req, res) => {
 
 // POST /api/invoices
 exports.createInvoice = async (req, res) => {
-  const transaction = await require("../models").sequelize.transaction();
+  const transaction = await sequelize.transaction();
   
   try {
     const { 
@@ -155,55 +143,76 @@ exports.createInvoice = async (req, res) => {
       taxRate 
     } = req.body;
 
-    console.log('Received invoice data:', JSON.stringify(req.body, null, 2));
-    console.log('Items data:', JSON.stringify(items, null, 2));
-
     // Validate required fields
-    if (!customerId || !year || !date || !dueDate || !items || !Array.isArray(items)) {
+    if (!customerId || !year || !date || !dueDate || !items || !Array.isArray(items) || items.length === 0) {
+      await transaction.rollback();
       return res.status(400).json({ 
-        message: "Missing required fields: customerId, year, date, dueDate, items" 
+        message: "Missing required fields: customerId, year, date, dueDate, and at least one item" 
       });
     }
 
-    // Validate that all products exist and get their current data
-    const productIds = items.map(item => item.productId);
-    const products = await Product.findAll({ where: { id: productIds } });
+    const parsedItems = items.map(item => ({
+      ...item,
+      productId: parseInt(item.productId, 10),
+      quantity: parseInt(item.quantity, 10) || 1,
+    }));
+
+    if (parsedItems.some(item => !Number.isInteger(item.productId) || item.productId <= 0 || item.quantity <= 0)) {
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Each item must have a valid productId and positive quantity"
+      });
+    }
+
+    // Deduplicate product IDs so repeated products on multiple lines don't fail length check
+    const productIds = [...new Set(parsedItems.map(item => item.productId))];
+    const products = await Product.findAll({ where: { id: productIds }, transaction });
     
     if (products.length !== productIds.length) {
+      await transaction.rollback();
       return res.status(400).json({ 
         message: "One or more products not found" 
       });
     }
 
-    // Check stock availability for all items
-    for (const item of items) {
-      const product = products.find(p => p.id === parseInt(item.productId));
-      const requestedQuantity = parseInt(item.quantity) || 1;
-      
-      const hasStock = await InventoryService.hasSufficientStock(product.id, requestedQuantity);
-      if (!hasStock) {
-        const currentStock = await InventoryService.getCurrentStock(product.id);
-        return res.status(400).json({ 
-          message: `Insufficient stock for ${product.name}. Available: ${currentStock}, Requested: ${requestedQuantity}` 
-        });
+    const productMap = new Map(products.map(p => [p.id, p]));
+    const nextStatus = status || 'draft';
+
+    // Check aggregated stock availability for non-draft/non-cancelled invoices
+    if (nextStatus !== 'draft' && nextStatus !== 'cancelled') {
+      const requestedByProduct = new Map();
+      for (const item of parsedItems) {
+        requestedByProduct.set(item.productId, (requestedByProduct.get(item.productId) || 0) + item.quantity);
+      }
+
+      for (const [productId, requestedQuantity] of requestedByProduct.entries()) {
+        const product = productMap.get(productId);
+        const hasStock = await InventoryService.hasSufficientStock(productId, requestedQuantity, { transaction });
+        if (!hasStock) {
+          const currentStock = await InventoryService.getCurrentStock(productId, { transaction });
+          await transaction.rollback();
+          return res.status(400).json({ 
+            message: `Insufficient stock for ${product.name}. Available: ${currentStock}, Requested: ${requestedQuantity}` 
+          });
+        }
       }
     }
 
     // Generate invoice number if not provided
-    const invoiceNumber = number || await generateNextInvoiceNumber();
+    const invoiceNumber = number || await generateNextInvoiceNumber(transaction);
 
-    // Calculate totals using current product data or item-specific price
+    // Calculate totals using item-specific price or current product price
     let subtotal = 0;
-    const validatedItems = items.map(item => {
-      const product = products.find(p => p.id === parseInt(item.productId));
-      const quantity = parseInt(item.quantity) || 1;
-      const pricePer = parseFloat(item.pricePer !== undefined ? item.pricePer : product.pricePer) || 0;
-      const total = quantity * pricePer;
+    const validatedItems = parsedItems.map(item => {
+      const product = productMap.get(item.productId);
+      const hasCustomPrice = item.pricePer !== undefined && item.pricePer !== null && item.pricePer !== '';
+      const pricePer = parseFloat(hasCustomPrice ? item.pricePer : product.pricePer) || 0;
+      const total = item.quantity * pricePer;
       subtotal += total;
       
       return {
-        productId: parseInt(item.productId),
-        quantity,
+        productId: item.productId,
+        quantity: item.quantity,
         pricePer,
         total,
         productName: product.name,
@@ -211,7 +220,8 @@ exports.createInvoice = async (req, res) => {
       };
     });
 
-    const taxAmount = subtotal * (parseFloat(taxRate || 0) / 100);
+    const parsedTaxRate = parseFloat(taxRate || 0) || 0;
+    const taxAmount = subtotal * (parsedTaxRate / 100);
     const total = subtotal + taxAmount;
 
     // Create invoice
@@ -221,9 +231,9 @@ exports.createInvoice = async (req, res) => {
       year,
       date,
       dueDate,
-      status: status || 'draft',
+      status: nextStatus,
       notes,
-      taxRate: taxRate || 0,
+      taxRate: parsedTaxRate,
       subtotal,
       taxAmount,
       total,
@@ -231,12 +241,10 @@ exports.createInvoice = async (req, res) => {
     }, { transaction });
 
     // Create invoice items and decrease inventory atomically
-    const invoiceItems = [];
     for (const item of validatedItems) {
-      const product = products.find(p => p.id === parseInt(item.productId));
+      const product = productMap.get(item.productId);
       
-      // Create invoice item with snapshotted pricing
-      const invoiceItem = await InvoiceItem.create({
+      await InvoiceItem.create({
         invoiceId: invoice.id,
         productId: item.productId,
         productName: item.productName,
@@ -247,9 +255,6 @@ exports.createInvoice = async (req, res) => {
         quantity: item.quantity
       }, { transaction });
       
-      invoiceItems.push(invoiceItem);
-      
-      // Decrease inventory (Stock Out) atomically only if invoice is not a draft or cancelled
       if (invoice.status !== 'draft' && invoice.status !== 'cancelled') {
         await InventoryService.stockOut(
           product.id,
@@ -297,17 +302,19 @@ exports.createInvoice = async (req, res) => {
     };
 
     await transaction.commit();
+    clearDashboardCache();
     res.status(201).json(transformedInvoice);
   } catch (error) {
     await transaction.rollback();
     console.error('Error creating invoice:', error);
-    res.status(500).json({ message: "Error creating invoice", error: error.message });
+    const status = error.message?.includes('Insufficient stock') ? 400 : 500;
+    res.status(status).json({ message: error.message || "Error creating invoice", error: error.message });
   }
 };
 
 // PUT /api/invoices/:id
 exports.updateInvoice = async (req, res) => {
-  const transaction = await require("../models").sequelize.transaction();
+  const transaction = await sequelize.transaction();
   
   try {
     const { id } = req.params;
@@ -341,14 +348,38 @@ exports.updateInvoice = async (req, res) => {
       return res.status(404).json({ message: "Invoice not found" });
     }
 
-    // Store original items for inventory restoration
+    const prevStatus = invoice.status;
+    const nextStatus = status !== undefined ? status : prevStatus;
     const originalItems = invoice.items || [];
 
-    // Calculate totals if items are provided
-    let subtotal = 0, taxAmount = 0, total = 0;
-    if (items && Array.isArray(items)) {
-      // Validate that all products exist and get their current data
-      const productIds = items.map(item => item.productId);
+    const hasItemsPayload = Array.isArray(items);
+    let productMap = new Map();
+    let parsedItems = [];
+
+    // Preserve existing totals unless items or taxRate changed
+    let subtotal = parseFloat(invoice.subtotal) || 0;
+    const effectiveTaxRate = taxRate !== undefined ? (parseFloat(taxRate) || 0) : (parseFloat(invoice.taxRate) || 0);
+    let taxAmount = parseFloat(invoice.taxAmount) || 0;
+    let total = parseFloat(invoice.total) || 0;
+
+    if (hasItemsPayload) {
+      if (items.length === 0) {
+        await transaction.rollback();
+        return res.status(400).json({ message: "Invoice must contain at least one item" });
+      }
+
+      parsedItems = items.map(item => ({
+        ...item,
+        productId: parseInt(item.productId, 10),
+        quantity: parseInt(item.quantity, 10) || 1,
+      }));
+
+      if (parsedItems.some(item => !Number.isInteger(item.productId) || item.productId <= 0 || item.quantity <= 0)) {
+        await transaction.rollback();
+        return res.status(400).json({ message: "Each item must have a valid productId and positive quantity" });
+      }
+
+      const productIds = [...new Set(parsedItems.map(item => item.productId))];
       const products = await Product.findAll({ where: { id: productIds }, transaction });
       
       if (products.length !== productIds.length) {
@@ -358,122 +389,123 @@ exports.updateInvoice = async (req, res) => {
         });
       }
 
-      // Check stock availability for all items
-      for (const item of items) {
-        const product = products.find(p => p.id === parseInt(item.productId));
-        const requestedQuantity = parseInt(item.quantity) || 1;
-        
-        // Find original quantity for this product
-        const originalItem = originalItems.find(oi => oi.productId === product.id);
-        const originalQuantity = originalItem ? originalItem.quantity : 0;
-        
-        // Calculate net change in quantity
-        const quantityChange = requestedQuantity - originalQuantity;
-        
-        if (quantityChange > 0) {
-          // Need to check if we have enough stock for the increase
-          const hasStock = await InventoryService.hasSufficientStock(product.id, quantityChange);
-          if (!hasStock) {
-            const currentStock = await InventoryService.getCurrentStock(product.id);
-            await transaction.rollback();
-            return res.status(400).json({ 
-              message: `Insufficient stock for ${product.name}. Available: ${currentStock}, Additional needed: ${quantityChange}` 
-            });
-          }
-        }
-      }
+      productMap = new Map(products.map(p => [p.id, p]));
 
-      // Calculate totals using current product data
-      items.forEach(item => {
-        const product = products.find(p => p.id === parseInt(item.productId));
-        const quantity = parseInt(item.quantity) || 1;
-        const pricePer = parseFloat(product.pricePer) || 0;
-        subtotal += quantity * pricePer;
+      // Calculate totals consistently using item.pricePer when provided, else product.pricePer
+      subtotal = 0;
+      parsedItems = parsedItems.map(item => {
+        const product = productMap.get(item.productId);
+        const hasCustomPrice = item.pricePer !== undefined && item.pricePer !== null && item.pricePer !== '';
+        const pricePer = parseFloat(hasCustomPrice ? item.pricePer : product.pricePer) || 0;
+        const lineTotal = item.quantity * pricePer;
+        subtotal += lineTotal;
+        return {
+          ...item,
+          pricePer,
+          lineTotal,
+          productName: product.name,
+          description: item.description || product.description || '',
+        };
       });
 
-      taxAmount = subtotal * (parseFloat(taxRate || 0) / 100);
+      taxAmount = subtotal * (effectiveTaxRate / 100);
       total = subtotal + taxAmount;
+    } else if (taxRate !== undefined) {
+      taxAmount = subtotal * (effectiveTaxRate / 100);
+      total = subtotal + taxAmount;
+    }
+
+    // Reconcile inventory across status changes, added/removed items, and quantity changes
+    const prevActive = prevStatus !== 'draft' && prevStatus !== 'cancelled';
+    const nextActive = nextStatus !== 'draft' && nextStatus !== 'cancelled';
+
+    const prevQtyMap = new Map();
+    const prevNameMap = new Map();
+    for (const oi of originalItems) {
+      prevQtyMap.set(oi.productId, (prevQtyMap.get(oi.productId) || 0) + (parseInt(oi.quantity, 10) || 0));
+      prevNameMap.set(oi.productId, oi.productName || oi.Product?.name || `Product #${oi.productId}`);
+    }
+
+    const nextQtyMap = new Map();
+    const nextSourceItems = hasItemsPayload ? parsedItems : originalItems;
+    for (const ni of nextSourceItems) {
+      const pid = parseInt(ni.productId, 10);
+      nextQtyMap.set(pid, (nextQtyMap.get(pid) || 0) + (parseInt(ni.quantity, 10) || 0));
+    }
+
+    const allProductIds = new Set([...prevQtyMap.keys(), ...nextQtyMap.keys()]);
+    const effectiveNumber = number !== undefined ? number : invoice.number;
+
+    for (const pid of allProductIds) {
+      const prevQty = prevActive ? (prevQtyMap.get(pid) || 0) : 0;
+      const nextQty = nextActive ? (nextQtyMap.get(pid) || 0) : 0;
+      const delta = nextQty - prevQty;
+
+      if (delta > 0) {
+        const product = productMap.get(pid) || await Product.findByPk(pid, { transaction });
+        const productName = product?.name || prevNameMap.get(pid) || `Product #${pid}`;
+        const hasStock = await InventoryService.hasSufficientStock(pid, delta, { transaction });
+        if (!hasStock) {
+          const currentStock = await InventoryService.getCurrentStock(pid, { transaction });
+          await transaction.rollback();
+          return res.status(400).json({
+            message: `Insufficient stock for ${productName}. Available: ${currentStock}, Additional needed: ${delta}`
+          });
+        }
+        await InventoryService.stockOut(
+          pid,
+          productName,
+          delta,
+          'Invoice Update - Stock Deduction',
+          `Invoice #${effectiveNumber}`,
+          `Deducted ${delta} units on update of invoice ${effectiveNumber}`,
+          { transaction }
+        );
+      } else if (delta < 0) {
+        const product = productMap.get(pid) || await Product.findByPk(pid, { transaction });
+        const productName = product?.name || prevNameMap.get(pid) || `Product #${pid}`;
+        await InventoryService.stockIn(
+          pid,
+          productName,
+          Math.abs(delta),
+          'Invoice Update - Stock Restoration',
+          `Invoice #${effectiveNumber}`,
+          `Restored ${Math.abs(delta)} units on update of invoice ${effectiveNumber}`,
+          { transaction }
+        );
+      }
     }
 
     // Update invoice
     await invoice.update({
-      customerId,
-      number,
-      year,
-      date,
-      dueDate,
-      status,
-      notes,
-      taxRate,
+      ...(customerId !== undefined && { customerId }),
+      ...(number !== undefined && { number }),
+      ...(year !== undefined && { year }),
+      ...(date !== undefined && { date }),
+      ...(dueDate !== undefined && { dueDate }),
+      status: nextStatus,
+      ...(notes !== undefined && { notes }),
+      taxRate: effectiveTaxRate,
       subtotal,
       taxAmount,
       total
     }, { transaction });
 
-    // Update invoice items and adjust inventory if provided
-    if (items && Array.isArray(items)) {
-      // Process inventory adjustments for each item
-      for (const item of items) {
-        const productId = parseInt(item.productId);
-        const newQuantity = parseInt(item.quantity) || 1;
-        
-        // Find original quantity for this product
-        const originalItem = originalItems.find(oi => oi.productId === productId);
-        const originalQuantity = originalItem ? originalItem.quantity : 0;
-        
-        // Calculate quantity change
-        const quantityChange = newQuantity - originalQuantity;
-        
-        if (quantityChange !== 0 && invoice.status !== 'draft' && invoice.status !== 'cancelled') {
-          const product = await Product.findByPk(productId, { transaction });
-          
-          if (quantityChange > 0) {
-            // Quantity increased - decrease inventory (Stock Out)
-            await InventoryService.stockOut(
-              product.id,
-              product.name,
-              quantityChange,
-              'Invoice Update - Quantity Increase',
-              `Invoice #${invoice.number}`,
-              `Increased quantity by ${quantityChange} units in invoice ${invoice.number}`,
-              { transaction }
-            );
-          } else if (quantityChange < 0) {
-            // Quantity decreased - increase inventory (Stock In)
-            await InventoryService.stockIn(
-              product.id,
-              product.name,
-              Math.abs(quantityChange),
-              'Invoice Update - Quantity Decrease',
-              `Invoice #${invoice.number}`,
-              `Decreased quantity by ${Math.abs(quantityChange)} units in invoice ${invoice.number}`,
-              { transaction }
-            );
-          }
-        }
-      }
-      
-      // Delete existing items
+    // Replace invoice items if provided
+    if (hasItemsPayload) {
       await InvoiceItem.destroy({ where: { invoiceId: id }, transaction });
       
-      // Create new items with snapshotted fields
-      const invoiceItems = items.map((item) => {
-        const product = products.find(p => p.id === parseInt(item.productId));
-        const pricePer = parseFloat(item.pricePer !== undefined ? item.pricePer : (product?.pricePer || 0)) || 0;
-        const quantity = parseInt(item.quantity) || 1;
-        return {
-          invoiceId: id,
-          productId: parseInt(item.productId),
-          productName: product?.name || item.name || '',
-          description: item.description || product?.description || '',
-          unitPrice: pricePer,
-          pricePer,
-          total: quantity * pricePer,
-          quantity
-        };
-      });
+      const invoiceItems = parsedItems.map((item) => ({
+        invoiceId: id,
+        productId: item.productId,
+        productName: item.productName,
+        description: item.description,
+        unitPrice: item.pricePer,
+        pricePer: item.pricePer,
+        total: item.lineTotal,
+        quantity: item.quantity
+      }));
 
-      console.log('Updating invoice items with snapshot:', JSON.stringify(invoiceItems, null, 2));
       await InvoiceItem.bulkCreate(invoiceItems, { transaction });
     }
 
@@ -512,20 +544,28 @@ exports.updateInvoice = async (req, res) => {
     };
 
     await transaction.commit();
+    clearDashboardCache();
     res.json(transformedInvoice);
   } catch (error) {
     await transaction.rollback();
     console.error('Error updating invoice:', error);
-    res.status(500).json({ message: "Error updating invoice", error: error.message });
+    const status = error.message?.includes('Insufficient stock') ? 400 : 500;
+    res.status(status).json({ message: error.message || "Error updating invoice", error: error.message });
   }
 };
 
 // PATCH /api/invoices/:id - Update invoice status only
 exports.updateInvoiceStatus = async (req, res) => {
-  const transaction = await require("../models").sequelize.transaction();
+  const transaction = await sequelize.transaction();
   try {
     const { id } = req.params;
     const { status } = req.body;
+
+    const validStatuses = ['draft', 'pending', 'sent', 'paid', 'overdue', 'cancelled'];
+    if (!status || !validStatuses.includes(status)) {
+      await transaction.rollback();
+      return res.status(400).json({ message: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
+    }
 
     const invoice = await Invoice.findByPk(id, {
       include: [{ model: InvoiceItem, as: 'items', include: [{ model: Product, as: 'Product' }] }],
@@ -537,42 +577,30 @@ exports.updateInvoiceStatus = async (req, res) => {
     }
 
     const prevStatus = invoice.status;
+    const prevActive = prevStatus !== 'draft' && prevStatus !== 'cancelled';
+    const nextActive = status !== 'draft' && status !== 'cancelled';
 
-    // Handle inventory transitions when status changes
-    if (prevStatus !== 'cancelled' && status === 'cancelled') {
-      // Cancelled: return items to inventory
+    if (prevActive && !nextActive) {
+      // Active -> draft or cancelled: restore stock
       for (const item of (invoice.items || [])) {
         await InventoryService.stockIn(
           item.productId,
           item.productName || item.Product?.name || 'Item',
           item.quantity,
-          'Invoice Cancellation - Stock Restoration',
+          status === 'cancelled' ? 'Invoice Cancellation - Stock Restoration' : 'Invoice Reverted to Draft - Stock Restoration',
           `Invoice #${invoice.number}`,
-          `Restored ${item.quantity} units due to invoice ${invoice.number} cancellation`,
+          `Restored ${item.quantity} units due to invoice ${invoice.number} status change to ${status}`,
           { transaction }
         );
       }
-    } else if (prevStatus === 'cancelled' && status !== 'cancelled' && status !== 'draft') {
-      // Uncancelled/re-activated: deduct stock
+    } else if (!prevActive && nextActive) {
+      // Draft or cancelled -> active: deduct stock
       for (const item of (invoice.items || [])) {
         await InventoryService.stockOut(
           item.productId,
           item.productName || item.Product?.name || 'Item',
           item.quantity,
-          'Invoice Reactivation - Stock Deduction',
-          `Invoice #${invoice.number}`,
-          `Deducted ${item.quantity} units due to invoice ${invoice.number} reactivation`,
-          { transaction }
-        );
-      }
-    } else if (prevStatus === 'draft' && status !== 'draft' && status !== 'cancelled') {
-      // Approved draft: deduct stock
-      for (const item of (invoice.items || [])) {
-        await InventoryService.stockOut(
-          item.productId,
-          item.productName || item.Product?.name || 'Item',
-          item.quantity,
-          'Invoice Approval - Stock Deduction',
+          prevStatus === 'cancelled' ? 'Invoice Reactivation - Stock Deduction' : 'Invoice Approval - Stock Deduction',
           `Invoice #${invoice.number}`,
           `Deducted ${item.quantity} units upon activating invoice ${invoice.number}`,
           { transaction }
@@ -617,17 +645,19 @@ exports.updateInvoiceStatus = async (req, res) => {
     };
 
     await transaction.commit();
+    clearDashboardCache();
     res.json(transformedInvoice);
   } catch (error) {
     await transaction.rollback();
     console.error('Error updating invoice status:', error);
-    res.status(500).json({ message: "Error updating invoice status", error: error.message });
+    const status = error.message?.includes('Insufficient stock') ? 400 : 500;
+    res.status(status).json({ message: error.message || "Error updating invoice status", error: error.message });
   }
 };
 
 // DELETE /api/invoices/:id
 exports.deleteInvoice = async (req, res) => {
-  const transaction = await require("../models").sequelize.transaction();
+  const transaction = await sequelize.transaction();
   
   try {
     const { id } = req.params;
@@ -684,6 +714,7 @@ exports.deleteInvoice = async (req, res) => {
     }
     
     await transaction.commit();
+    clearDashboardCache();
     res.status(204).send();
   } catch (error) {
     await transaction.rollback();
