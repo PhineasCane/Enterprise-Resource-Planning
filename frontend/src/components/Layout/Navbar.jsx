@@ -2,8 +2,13 @@ import React from "react";
 import { Menu, RefreshCw, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "../ui/button";
 import UserPopup from "./UserPopup";
+import { useSelector } from "react-redux";
+import { selectBusinessBranding } from "../../store/slices/businessProfileSlice";
 
 const Navbar = ({ onToggleSidebar, isCollapsed }) => {
+  const branding = useSelector(selectBusinessBranding);
+  const businessName = branding?.company_name || branding?.name || "B2B Portal";
+
   const handleRefresh = () => {
     window.location.reload();
   };
@@ -24,8 +29,15 @@ const Navbar = ({ onToggleSidebar, isCollapsed }) => {
             <PanelLeftClose className="w-5 h-5 text-gray-600 hover:text-blue-600" />
           )}
         </button>
-        <span className="text-xs font-semibold uppercase tracking-wider text-gray-400 hidden sm:inline">
-          B2B Portal
+        {branding?.company_logo && (
+          <img
+            src={branding.company_logo}
+            alt={`${businessName} logo`}
+            className="h-8 w-8 object-contain"
+          />
+        )}
+        <span className="text-xs font-semibold uppercase tracking-wider text-gray-600 truncate">
+          {businessName}
         </span>
       </div>
 

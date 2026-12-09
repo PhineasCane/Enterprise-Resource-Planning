@@ -1,8 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import Sidebar from './Sidebar';
 import Navbar from './Navbar';
+import {
+  fetchBusinessBranding,
+  selectBusinessBrandingStatus,
+} from '../../store/slices/businessProfileSlice';
 
 const Layout = ({ children }) => {
+  const dispatch = useDispatch();
+  const token = useSelector((state) => state.auth.token);
+  const brandingStatus = useSelector(selectBusinessBrandingStatus);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(() => {
     return localStorage.getItem('erp_sidebar_collapsed') === 'true';
@@ -27,6 +35,12 @@ const Layout = ({ children }) => {
       toggleDesktopCollapse();
     }
   };
+
+  useEffect(() => {
+    if (token && brandingStatus === 'idle') {
+      dispatch(fetchBusinessBranding());
+    }
+  }, [token, brandingStatus, dispatch]);
 
   return (
     <div className="flex h-screen w-full bg-gray-50 relative overflow-hidden">

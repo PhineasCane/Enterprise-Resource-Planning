@@ -27,6 +27,11 @@ router.use(protect);
 
 // Get business profile
 router.get(
+  "/branding",
+  businessProfileController.getBusinessBranding
+);
+
+router.get(
   "/",
   restrictTo("Admin", "Manager"),
   businessProfileController.getBusinessProfile

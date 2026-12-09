@@ -11,12 +11,16 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Building2,
 } from "lucide-react";
-import logo from "../../assets/file.png";
 import UserPopup from "./UserPopup";
+import { useSelector } from "react-redux";
+import { selectBusinessBranding } from "../../store/slices/businessProfileSlice";
 
 const Sidebar = ({ isOpen, onClose, isCollapsed, onToggleCollapse }) => {
   const location = useLocation();
+  const branding = useSelector(selectBusinessBranding);
+  const businessName = branding?.company_name || branding?.name || "B2B Portal";
 
   const navigation = [
     { name: "Dashboard", href: "/", icon: Home },
@@ -49,14 +53,18 @@ const Sidebar = ({ isOpen, onClose, isCollapsed, onToggleCollapse }) => {
       {/* Header matching Navbar h-12 */}
       <div className="flex items-center justify-between h-12 px-3 border-b border-gray-200 flex-shrink-0">
         <div className={`flex items-center ${isCollapsed ? "justify-center w-full" : "space-x-2 pl-2"}`}>
-          <img
-            src={logo}
-            alt="logo"
-            className={`${isCollapsed ? "h-7 w-7 object-contain" : "h-7 max-w-[140px] object-contain"}`}
-          />
+          {branding?.company_logo ? (
+            <img
+              src={branding.company_logo}
+              alt={`${businessName} logo`}
+              className={`${isCollapsed ? "h-7 w-7 object-contain" : "h-7 max-w-[140px] object-contain"}`}
+            />
+          ) : (
+            <Building2 className="h-7 w-7 flex-shrink-0 text-gray-500" aria-hidden="true" />
+          )}
           {!isCollapsed && (
             <span className="font-bold text-sm tracking-tight text-gray-900 truncate">
-              African Garden
+              {businessName}
             </span>
           )}
         </div>

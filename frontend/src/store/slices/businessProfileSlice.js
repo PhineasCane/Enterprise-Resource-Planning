@@ -1,5 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import api from '../../services/api';
+import { logout } from './authSlice';
+import { getBusinessBranding } from '../../utils/businessProfile';
 
 // Async thunks
 export const fetchBusinessProfile = createAsyncThunk(
@@ -10,6 +12,18 @@ export const fetchBusinessProfile = createAsyncThunk(
       return response.data;
     } catch (error) {
       return rejectWithValue(error.response?.data?.message || 'Failed to fetch business profile');
+    }
+  }
+);
+
+export const fetchBusinessBranding = createAsyncThunk(
+  'businessProfile/fetchBusinessBranding',
+  async (_, { rejectWithValue }) => {
+    try {
+      const response = await api.get('/business-profile/branding');
+      return response.data.data;
+    } catch (error) {
+      return rejectWithValue(error.response?.data?.message || 'Failed to fetch business branding');
     }
   }
 );
@@ -85,6 +99,9 @@ export const updateBusinessProfile = createAsyncThunk(
           formData.append('company_logo_name', profileData.company_logo_name);
         }
       }
+      if (profileData.remove_company_logo) {
+        formData.append('remove_company_logo', 'true');
+      }
       
       const response = await api.put('/business-profile', formData);
       
@@ -111,6 +128,8 @@ export const deleteBusinessProfile = createAsyncThunk(
 
 const initialState = {
   profile: null,
+  branding: null,
+  brandingStatus: 'idle',
   exists: false,
   status: 'idle', // 'idle' | 'loading' | 'succeeded' | 'failed'
   error: null,
@@ -127,6 +146,8 @@ const businessProfileSlice = createSlice({
     },
     clearBusinessProfile: (state) => {
       state.profile = null;
+      state.branding = null;
+      state.brandingStatus = 'idle';
       state.exists = false;
       state.status = 'idle';
       state.error = null;
@@ -135,6 +156,19 @@ const businessProfileSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
+      .addCase(logout, () => initialState)
+      .addCase(fetchBusinessBranding.pending, (state) => {
+        state.brandingStatus = 'loading';
+        state.branding = null;
+      })
+      .addCase(fetchBusinessBranding.fulfilled, (state, action) => {
+        state.brandingStatus = 'succeeded';
+        state.branding = action.payload;
+      })
+      .addCase(fetchBusinessBranding.rejected, (state, action) => {
+        state.brandingStatus = 'failed';
+        state.error = action.payload;
+      })
       // Fetch business profile
       .addCase(fetchBusinessProfile.pending, (state) => {
         state.status = 'loading';
@@ -159,6 +193,8 @@ const businessProfileSlice = createSlice({
       .addCase(createBusinessProfile.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.profile = action.payload.data;
+        state.branding = getBusinessBranding(action.payload.data);
+        state.brandingStatus = 'succeeded';
         state.exists = true;
         state.message = action.payload.message;
         state.error = null;
@@ -176,6 +212,8 @@ const businessProfileSlice = createSlice({
       .addCase(updateBusinessProfile.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.profile = action.payload.data;
+        state.branding = getBusinessBranding(action.payload.data);
+        state.brandingStatus = 'succeeded';
         state.exists = true;
         state.message = action.payload.message;
         state.error = null;
@@ -193,6 +231,8 @@ const businessProfileSlice = createSlice({
       .addCase(deleteBusinessProfile.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.profile = null;
+        state.branding = null;
+        state.brandingStatus = 'succeeded';
         state.exists = false;
         state.message = action.payload.message;
         state.error = null;
@@ -208,6 +248,8 @@ export const { clearError, clearBusinessProfile } = businessProfileSlice.actions
 
 // Selectors
 export const selectBusinessProfile = (state) => state.businessProfile.profile;
+export const selectBusinessBranding = (state) => state.businessProfile.branding;
+export const selectBusinessBrandingStatus = (state) => state.businessProfile.brandingStatus;
 export const selectBusinessProfileExists = (state) => state.businessProfile.exists;
 export const selectBusinessProfileStatus = (state) => state.businessProfile.status;
 export const selectBusinessProfileError = (state) => state.businessProfile.error;

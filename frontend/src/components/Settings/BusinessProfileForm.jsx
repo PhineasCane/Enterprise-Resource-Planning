@@ -18,25 +18,7 @@ import {
   selectBusinessProfileMessage 
 } from '../../store/slices/businessProfileSlice';
 import { Upload, X, Image as ImageIcon } from 'lucide-react';
-
-const bufferToDataUrl = (logo, mimeType) => {
-  if (!logo) return null;
-  if (typeof logo === 'string') {
-    return logo.startsWith('data:') ? logo : `data:${mimeType || 'image/png'};base64,${logo}`;
-  }
-  const bytes = logo?.data
-    ? new Uint8Array(logo.data)
-    : logo instanceof ArrayBuffer || ArrayBuffer.isView(logo)
-    ? new Uint8Array(logo.buffer || logo)
-    : null;
-  if (!bytes || bytes.length === 0) return null;
-  let binary = '';
-  const chunkSize = 8192;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return `data:${mimeType || 'image/png'};base64,${btoa(binary)}`;
-};
+import { bufferToDataUrl } from '../../utils/businessProfile';
 
 const BusinessProfileForm = () => {
   const dispatch = useDispatch();
@@ -197,7 +179,10 @@ const BusinessProfileForm = () => {
         settings: {
           ...formData.settings,
           company_name: formData.name // Map the name to company_name
-        }
+        },
+        remove_company_logo: Boolean(
+          exists && profile?.company_logo && !formData.settings.company_logo
+        )
       };
 
       // Add logo data only if a new File was selected

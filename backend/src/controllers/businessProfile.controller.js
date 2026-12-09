@@ -29,6 +29,39 @@ exports.getBusinessProfile = async (req, res, next) => {
   }
 };
 
+exports.getBusinessBranding = async (req, res, next) => {
+  try {
+    const profile = await BusinessProfile.findOne({
+      attributes: ["name", "company_name", "company_logo", "logo_type"]
+    });
+
+    if (!profile) {
+      return res.status(200).json({
+        success: true,
+        data: null,
+        exists: false
+      });
+    }
+
+    const data = profile.toJSON();
+    data.company_logo = data.company_logo
+      ? `data:${data.logo_type || "image/png"};base64,${data.company_logo.toString("base64")}`
+      : null;
+
+    return res.status(200).json({
+      success: true,
+      data,
+      exists: true
+    });
+  } catch (error) {
+    console.error("Error fetching business branding:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch business branding"
+    });
+  }
+};
+
 // Create business profile
 exports.createBusinessProfile = async (req, res, next) => {
   try {
@@ -125,7 +158,8 @@ exports.updateBusinessProfile = async (req, res, next) => {
       company_website,
       company_reg_number,
       currency,
-      invoice_footer
+      invoice_footer,
+      remove_company_logo
     } = req.body;
     
     // Handle logo file upload
@@ -181,8 +215,11 @@ exports.updateBusinessProfile = async (req, res, next) => {
       invoice_footer: invoice_footer !== undefined ? invoice_footer : businessProfile.invoice_footer
     };
 
-    // Only update logo fields if a new file was uploaded
-    if (company_logo) {
+    if (remove_company_logo === "true") {
+      updateData.company_logo = null;
+      updateData.logo_type = null;
+      updateData.logo_name = null;
+    } else if (company_logo) {
       updateData.company_logo = company_logo;
       updateData.logo_type = logo_type;
       updateData.logo_name = logo_name;
